@@ -35,6 +35,8 @@ coverage/
 
 # Node.js / Web
 node_modules/
+.vite/
+*.local
 .npm/
 .pnpm-store/
 .cache/

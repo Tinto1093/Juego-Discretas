@@ -1,0 +1,262 @@
+import { describe, expect, it } from 'vitest';
+import {
+  aggregateDagEffects,
+  canUnlockDagNode,
+  validateDag,
+  type DagNode,
+} from '../../src/core/graph';
+import {
+  WEB_DAG_NODES,
+  canUnlockWebNode,
+  computeWebEffects,
+} from '../../src/simulation/webTree';
+
+function makeNode(
+  id: string,
+  prerequisites: string[] = [],
+  cost = 50,
+  effects: Record<string, number> = {},
+): DagNode<Record<string, number>> {
+  return {
+    id,
+    label: id,
+    branch: 'test',
+    cost,
+    prerequisites,
+    effects,
+  };
+}
+
+describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
+  it('valida WEB_DAG_NODES como un DAG acíclico de 10 nodos con orden topológico válido', () => {
+    const result = validateDag(WEB_DAG_NODES);
+
+    expect(result.isDag).toBe(true);
+    expect(result.hasCycle).toBe(false);
+    expect(result.cycleNodeIds).toEqual([]);
+    expect(result.missingPrerequisites).toEqual([]);
+    expect(result.duplicateIds).toEqual([]);
+    expect(result.topoOrder).toHaveLength(10);
+    expect(new Set(result.topoOrder).size).toBe(10);
+
+    const pos = new Map<string, number>();
+    result.topoOrder.forEach((id, index) => pos.set(id, index));
+
+    for (const node of WEB_DAG_NODES) {
+      const nodePos = pos.get(node.id);
+      expect(nodePos).toBeDefined();
+      for (const prereq of node.prerequisites) {
+        const prereqPos = pos.get(prereq);
+        expect(prereqPos).toBeDefined();
+        expect(prereqPos!).toBeLessThan(nodePos!);
+      }
+    }
+  });
+
+  it('produce orden topológico determinista según Kahn respetando el orden de entrada y prerrequisitos repetidos', () => {
+    const nodes: DagNode<Record<string, number>>[] = [
+      makeNode('n3', ['n1', 'n2']),
+      makeNode('n1', []),
+      makeNode('n2', ['n1', 'n1']), // prerrequisito duplicado en el mismo nodo
+      makeNode('root_b', []),
+      makeNode('n4', ['n3', 'root_b']),
+    ];
+
+    const runA = validateDag(nodes);
+    const runB = validateDag(nodes);
+
+    expect(runA.isDag).toBe(true);
+    expect(runA.hasCycle).toBe(false);
+    expect(runA.topoOrder).toEqual(runB.topoOrder);
+    // Raíces iniciales en orden de entrada: 'n1' luego 'root_b'; al procesar 'n1' se libera 'n2', luego 'n3', luego 'n4'
+    expect(runA.topoOrder).toEqual(['n1', 'root_b', 'n2', 'n3', 'n4']);
+
+    const pos = new Map<string, number>();
+    runA.topoOrder.forEach((id, idx) => pos.set(id, idx));
+    for (const node of nodes) {
+      for (const prereq of node.prerequisites) {
+        expect(pos.get(prereq)!).toBeLessThan(pos.get(node.id)!);
+      }
+    }
+  });
+
+  it('detecta ciclos de 2 nodos, 3 nodos y auto-lazos', () => {
+    // Ciclo de 2 nodos: a <-> b (con raíz acíclica r -> a)
+    const twoNodeCycle: DagNode<Record<string, number>>[] = [
+      makeNode('r', []),
+      makeNode('a', ['r', 'b']),
+      makeNode('b', ['a']),
+    ];
+    const res2 = validateDag(twoNodeCycle);
+    expect(res2.isDag).toBe(false);
+    expect(res2.hasCycle).toBe(true);
+    expect(res2.topoOrder).toEqual(['r']);
+    expect(res2.cycleNodeIds).toEqual(expect.arrayContaining(['a', 'b']));
+    expect(res2.cycleNodeIds).toHaveLength(2);
+
+    // Ciclo de 3 nodos: x -> y -> z -> x
+    const threeNodeCycle: DagNode<Record<string, number>>[] = [
+      makeNode('x', ['z']),
+      makeNode('y', ['x']),
+      makeNode('z', ['y']),
+    ];
+    const res3 = validateDag(threeNodeCycle);
+    expect(res3.isDag).toBe(false);
+    expect(res3.hasCycle).toBe(true);
+    expect(res3.topoOrder).toEqual([]);
+    expect(res3.cycleNodeIds).toEqual(expect.arrayContaining(['x', 'y', 'z']));
+    expect(res3.cycleNodeIds).toHaveLength(3);
+
+    // Auto-lazo: self depende de self
+    const selfLoop: DagNode<Record<string, number>>[] = [
+      makeNode('ok', []),
+      makeNode('self', ['self']),
+    ];
+    const resSelf = validateDag(selfLoop);
+    expect(resSelf.isDag).toBe(false);
+    expect(resSelf.hasCycle).toBe(true);
+    expect(resSelf.topoOrder).toEqual(['ok']);
+    expect(resSelf.cycleNodeIds).toEqual(['self']);
+  });
+
+  it('detecta prerrequisitos faltantes y IDs duplicados marcando isDag = false', () => {
+    const missingOnly: DagNode<Record<string, number>>[] = [
+      makeNode('a', []),
+      makeNode('b', ['a', 'ghost_node']),
+    ];
+    const resMissing = validateDag(missingOnly);
+    expect(resMissing.isDag).toBe(false);
+    expect(resMissing.hasCycle).toBe(false);
+    expect(resMissing.missingPrerequisites).toEqual([
+      { nodeId: 'b', missingId: 'ghost_node' },
+    ]);
+    expect(resMissing.duplicateIds).toEqual([]);
+
+    const duplicateOnly: DagNode<Record<string, number>>[] = [
+      makeNode('dup', []),
+      makeNode('dup', []),
+      makeNode('child', ['dup']),
+    ];
+    const resDup = validateDag(duplicateOnly);
+    expect(resDup.isDag).toBe(false);
+    expect(resDup.hasCycle).toBe(false);
+    expect(resDup.duplicateIds).toEqual(['dup']);
+    expect(resDup.missingPrerequisites).toEqual([]);
+  });
+
+  it('evalúa canUnlockDagNode y canUnlockWebNode en todos los casos límite y de éxito', () => {
+    // 1. Mejora inexistente
+    const missing = canUnlockDagNode(WEB_DAG_NODES, [], 'no_existe', 1000);
+    expect(missing.ok).toBe(false);
+    expect(missing.reason).toBe('Mejora no encontrada.');
+    expect(missing.missingPrerequisites).toEqual([]);
+
+    // 2. Ya desbloqueada (probado con Set y arreglo)
+    const already = canUnlockDagNode(WEB_DAG_NODES, new Set(['ux_catalog']), 'ux_catalog', 1000);
+    expect(already.ok).toBe(false);
+    expect(already.reason).toBe('Esta mejora ya fue desbloqueada.');
+    expect(already.missingPrerequisites).toEqual([]);
+
+    // 3. Prerrequisitos faltantes (devuelve lista exacta)
+    const missingPrereq = canUnlockWebNode(['ux_reviews'], 'ux_gourmet', 1000);
+    expect(missingPrereq.ok).toBe(false);
+    expect(missingPrereq.reason).toBe('Faltan prerrequisitos por desbloquear.');
+    expect(missingPrereq.missingPrerequisites).toEqual(['log_routing']);
+
+    const missingBothPrereqs = canUnlockWebNode([], 'ux_gourmet', 1000);
+    expect(missingBothPrereqs.ok).toBe(false);
+    expect(missingBothPrereqs.missingPrerequisites).toEqual(['ux_reviews', 'log_routing']);
+
+    // 4. Presupuesto insuficiente
+    const lowBudget = canUnlockWebNode(['ux_catalog'], 'ux_reviews', 79);
+    expect(lowBudget.ok).toBe(false);
+    expect(lowBudget.reason).toContain('Presupuesto insuficiente');
+    expect(lowBudget.missingPrerequisites).toEqual([]);
+
+    // 5. Desbloqueo válido (presupuesto exacto y sin parámetro budget)
+    const exactBudget = canUnlockWebNode(['ux_catalog'], 'ux_reviews', 80);
+    expect(exactBudget).toEqual({ ok: true, missingPrerequisites: [] });
+
+    const noBudgetCheck = canUnlockDagNode(WEB_DAG_NODES, ['ux_reviews', 'log_routing'], 'ux_gourmet');
+    expect(noBudgetCheck).toEqual({ ok: true, missingPrerequisites: [] });
+  });
+
+  it('agrega efectos con aggregateDagEffects y aplica límites de computeWebEffects', () => {
+    const customNodes: DagNode<{ a?: number; b?: number }>[] = [
+      { id: 'n1', label: 'N1', branch: 'x', cost: 10, prerequisites: [], effects: { a: 2.5, b: 1 } },
+      {
+        id: 'n2',
+        label: 'N2',
+        branch: 'x',
+        cost: 20,
+        prerequisites: ['n1'],
+        effects: { a: 1.5, b: Number.NaN },
+      },
+      { id: 'n3', label: 'N3', branch: 'x', cost: 30, prerequisites: ['n2'], effects: { a: 99 } },
+    ];
+
+    expect(aggregateDagEffects(customNodes, [])).toEqual({});
+    expect(aggregateDagEffects(customNodes, ['n1', 'n2'])).toEqual({ a: 4, b: 1 });
+
+    // Sin mejoras desbloqueadas en WEB_DAG_NODES
+    expect(computeWebEffects([])).toEqual({
+      priceBonus: 0,
+      shippingDiscountPct: 0,
+      qualityRetentionBonus: 0,
+      reputationGainBonus: 0,
+      complaintDampening: 0,
+      flowCapacityBonus: 0,
+      demandBonus: 0,
+    });
+
+    // Con todas las 10 mejoras de WEB_DAG_NODES desbloqueadas
+    const allIds = WEB_DAG_NODES.map((n) => n.id);
+    const fullEffects = computeWebEffects(allIds);
+    expect(fullEffects.priceBonus).toBeCloseTo(12.5, 6);
+    expect(fullEffects.shippingDiscountPct).toBeCloseTo(0.6, 6);
+    expect(fullEffects.shippingDiscountPct).toBeLessThanOrEqual(0.65);
+    expect(fullEffects.qualityRetentionBonus).toBeCloseTo(40, 6);
+    expect(fullEffects.reputationGainBonus).toBeCloseTo(0.55, 6);
+    expect(fullEffects.complaintDampening).toBeCloseTo(0.35, 6);
+    expect(fullEffects.complaintDampening).toBeLessThanOrEqual(0.75);
+    expect(fullEffects.flowCapacityBonus).toBe(7);
+    expect(fullEffects.demandBonus).toBe(5);
+
+    // Verifica explícitamente el clamping superior (<= 0.65 y <= 0.75) e inferior (>= 0)
+    WEB_DAG_NODES.push({
+      id: '__test_clamp_over__',
+      label: 'Test Over Clamp',
+      branch: 'logistica_grafos',
+      tier: 3,
+      cost: 1,
+      prerequisites: [],
+      effects: { shippingDiscountPct: 0.5, complaintDampening: 0.9 },
+      description: 'Temporal para verificar límites',
+    });
+    try {
+      const clampedHigh = computeWebEffects([...allIds, '__test_clamp_over__']);
+      expect(clampedHigh.shippingDiscountPct).toBe(0.65);
+      expect(clampedHigh.complaintDampening).toBe(0.75);
+    } finally {
+      WEB_DAG_NODES.pop();
+    }
+
+    WEB_DAG_NODES.push({
+      id: '__test_clamp_under__',
+      label: 'Test Under Clamp',
+      branch: 'opsec_cripto',
+      tier: 1,
+      cost: 1,
+      prerequisites: [],
+      effects: { shippingDiscountPct: -0.4, complaintDampening: -0.2 },
+      description: 'Temporal para verificar límite inferior',
+    });
+    try {
+      const clampedLow = computeWebEffects(['__test_clamp_under__']);
+      expect(clampedLow.shippingDiscountPct).toBe(0);
+      expect(clampedLow.complaintDampening).toBe(0);
+    } finally {
+      WEB_DAG_NODES.pop();
+    }
+  });
+});
