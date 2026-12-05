@@ -44,6 +44,9 @@ function formatEffects(effects: WebUpgradeEffects): string[] {
   if (effects.demandBonus) {
     tags.push(`+${effects.demandBonus} demanda`);
   }
+  if (effects.suspicionReduction) {
+    tags.push(`-${Math.round(effects.suspicionReduction * 100)}% sospecha`);
+  }
   return tags;
 }
 
@@ -485,7 +488,8 @@ export class ModalController {
     const legendRow = document.createElement('div');
     legendRow.className = 'pc-tree-legend';
     legendRow.innerHTML = `
-      <span><i style="background:${WEB_BRANCH_META.tienda_ux.accentColor}"></i>Tienda</span>
+      <span><i style="background:${WEB_BRANCH_META.web_clearnet.accentColor}"></i>Dark Web → Clearnet</span>
+      <span><i style="background:${WEB_BRANCH_META.fin_lavado.accentColor}"></i>Cripto y Lavado</span>
       <span><i style="background:${WEB_BRANCH_META.opsec_cripto.accentColor}"></i>OpSec</span>
       <span><i style="background:${WEB_BRANCH_META.logistica_grafos.accentColor}"></i>Logística</span>
       <span><i style="background:#10B981"></i>Activa</span>
@@ -495,40 +499,49 @@ export class ModalController {
     const board = document.createElement('div');
     board.className = 'pc-tree-board';
 
-    const TREE_W = 680;
-    const TREE_H = 460;
-    const NODE_H = 54;
+    const TREE_W = 920;
+    const TREE_H = 650;
+    const NODE_H = 52;
 
     const positions: Record<string, { x: number; y: number }> = {
-      __web_root__: { x: 340, y: 42 },
+      __web_root__: { x: 460, y: 44 },
       ux_catalog: { x: 120, y: 148 },
-      op_alias: { x: 340, y: 148 },
-      log_routing: { x: 560, y: 148 },
-      ux_reviews: { x: 95, y: 272 },
-      op_pgp: { x: 255, y: 272 },
-      log_coldchain: { x: 425, y: 272 },
-      log_packaging: { x: 585, y: 272 },
-      ux_gourmet: { x: 125, y: 398 },
-      op_escrow: { x: 310, y: 398 },
-      log_automesh: { x: 505, y: 398 },
+      ml_wallets: { x: 345, y: 148 },
+      op_alias: { x: 575, y: 148 },
+      log_routing: { x: 800, y: 148 },
+      ux_reviews: { x: 95, y: 266 },
+      ml_mixer: { x: 275, y: 266 },
+      op_pgp: { x: 460, y: 266 },
+      log_coldchain: { x: 645, y: 266 },
+      log_packaging: { x: 825, y: 266 },
+      cw_mirrors: { x: 120, y: 384 },
+      ml_microfachadas: { x: 345, y: 384 },
+      op_escrow: { x: 575, y: 384 },
+      log_automesh: { x: 800, y: 384 },
+      cw_clearnet: { x: 120, y: 502 },
+      ml_offshore: { x: 345, y: 502 },
+      op_tor_nodes: { x: 575, y: 502 },
+      log_drones: { x: 800, y: 502 },
+      cw_brand: { x: 240, y: 608 },
+      ml_restaurant: { x: 560, y: 608 },
     };
 
     const svg = this.buildTreeSvg(TREE_W, TREE_H, NODE_H, positions, unlockedSet);
     board.appendChild(svg);
 
-    // Nodo raíz fijo: Web v0.1
+    // Nodo raíz fijo: MyShrooms .onion v0.1
     const rootNode = document.createElement('div');
     rootNode.className = 'pc-tree-node root unlocked';
     rootNode.style.left = `${positions.__web_root__.x}px`;
     rootNode.style.top = `${positions.__web_root__.y}px`;
     rootNode.innerHTML = `
       <div class="pc-tree-node-stripe" style="background:#222428"></div>
-      <div class="pc-tree-node-title">Web v0.1</div>
-      <div class="pc-tree-node-status">En línea</div>
+      <div class="pc-tree-node-title">MyShrooms .onion</div>
+      <div class="pc-tree-node-status">Dark Web v0.1</div>
     `;
     board.appendChild(rootNode);
 
-    // 10 Nodos del árbol de progresión
+    // 19 Nodos del árbol de progresión
     for (const node of WEB_DAG_NODES) {
       const pos = positions[node.id];
       if (!pos) continue;
@@ -634,7 +647,8 @@ export class ModalController {
     const markerPalette: Array<{ id: string; color: string }> = [
       { id: 'arrow-unlocked', color: '#10B981' },
       { id: 'arrow-locked', color: '#94A3B8' },
-      { id: 'arrow-tienda_ux', color: WEB_BRANCH_META.tienda_ux.accentColor },
+      { id: 'arrow-web_clearnet', color: WEB_BRANCH_META.web_clearnet.accentColor },
+      { id: 'arrow-fin_lavado', color: WEB_BRANCH_META.fin_lavado.accentColor },
       { id: 'arrow-opsec_cripto', color: WEB_BRANCH_META.opsec_cripto.accentColor },
       { id: 'arrow-logistica_grafos', color: WEB_BRANCH_META.logistica_grafos.accentColor },
     ];
@@ -705,8 +719,8 @@ export class ModalController {
       svg.appendChild(path);
     };
 
-    // Conexiones desde la raíz Web v0.1 hacia los 3 nodos Nivel 1
-    for (const rootChildId of ['ux_catalog', 'op_alias', 'log_routing'] as const) {
+    // Conexiones desde la raíz MyShrooms .onion hacia los 4 nodos Nivel 1
+    for (const rootChildId of ['ux_catalog', 'ml_wallets', 'op_alias', 'log_routing'] as const) {
       const node = WEB_DAG_NODES.find((n) => n.id === rootChildId);
       if (node) {
         addConnector('__web_root__', node.id, node.branch, true, unlockedSet.has(node.id));
@@ -770,7 +784,7 @@ export class ModalController {
     const prereqsEl = document.createElement('div');
     prereqsEl.className = 'pc-prereq-text';
     if (node.prerequisites.length === 0) {
-      prereqsEl.textContent = 'Prerrequisito: Web v0.1 (✓)';
+      prereqsEl.textContent = 'Prerrequisito: MyShrooms .onion (✓)';
     } else {
       const reqList = node.prerequisites
         .map((pid) => {

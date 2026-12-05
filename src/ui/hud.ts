@@ -8,7 +8,7 @@ import { getNodeById } from '../simulation/engine';
 import { getNearbyInteriorStation } from '../simulation/interiors';
 import { type GameState, type ToolMode } from '../simulation/state';
 import { getNearbyTownInteraction } from '../simulation/town';
-import { computeWebEffects } from '../simulation/webTree';
+import { WEB_DAG_NODES, computeWebEffects } from '../simulation/webTree';
 
 export interface HudCallbacks {
   onSwitchView: (view: 'town' | 'network') => void;
@@ -334,7 +334,7 @@ export class HudController {
         <span class="town-divider"></span>
         <span class="town-stat">Hongos: <strong>${state.town.rawMushrooms}</strong></span>
         <span class="town-stat">Paquetes: <strong>${state.town.registeredOrders}</strong></span>
-        <span class="town-stat">Web: <strong>${webCount}/10</strong></span>
+        <span class="town-stat">Web: <strong>${webCount}/${WEB_DAG_NODES.length}</strong></span>
       `;
     }
 

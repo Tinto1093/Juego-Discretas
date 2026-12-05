@@ -435,7 +435,17 @@ body,
   display: flex;
 }
 
-.pc-modal,
+.pc-modal {
+  width: min(1260px, 96vw);
+  max-height: 92vh;
+  background: var(--surface);
+  border: 3px solid var(--ink);
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.32);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .graph-modal {
   width: min(1060px, 100%);
   max-height: min(88vh, 800px);
@@ -526,13 +536,15 @@ body,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow-x: auto;
+  overflow: auto;
+  max-height: calc(92vh - 140px);
 }
 
 .pc-tree-legend {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 12px;
   font-size: 11px;
   font-weight: 700;
   color: var(--muted);
@@ -553,8 +565,8 @@ body,
 
 .pc-tree-board {
   position: relative;
-  width: 680px;
-  height: 460px;
+  width: 920px;
+  height: 650px;
   background-color: #FBF9F5;
   background-image:
     linear-gradient(to right, rgba(196, 189, 176, 0.25) 1px, transparent 1px),
@@ -576,8 +588,8 @@ body,
 .pc-tree-node {
   position: absolute;
   transform: translate(-50%, -50%);
-  width: 124px;
-  height: 54px;
+  width: 132px;
+  height: 52px;
   background: #FFFFFF;
   border: 2px solid var(--border);
   padding: 6px 6px 5px;

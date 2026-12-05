@@ -931,13 +931,12 @@ export function dispatchFromMailbox(
     return { ok: false, reason };
   }
 
+  const webEffects = computeWebEffects(state.unlockedWebNodes);
   const wasRepeated = state.town.lastMailboxId === mb.id;
   if (mb.heat >= 50 || wasRepeated) {
-    state.town.suspicion = clamp(
-      state.town.suspicion + (wasRepeated ? 30 : 20),
-      0,
-      100,
-    );
+    const rawGain = wasRepeated ? 30 : 20;
+    const reducedGain = Math.max(4, Math.round(rawGain * (1 - webEffects.suspicionReduction)));
+    state.town.suspicion = clamp(state.town.suspicion + reducedGain, 0, 100);
   } else {
     state.town.suspicion = clamp(state.town.suspicion - 8, 0, 100);
   }
@@ -979,7 +978,6 @@ export function dispatchFromMailbox(
 
   const qty = state.town.registeredOrders;
   const baseQuality = state.town.registeredQuality || POLLITO_BASE_QUALITY;
-  const webEffects = computeWebEffects(state.unlockedWebNodes);
   const effectiveQuality = clamp(Math.round(baseQuality + webEffects.qualityRetentionBonus), 0, 100);
   const multiplier = getQualityPriceMultiplier(effectiveQuality);
   const batchFactor = qty / MANUAL_POLLITO_BATCH_QTY;
@@ -1032,8 +1030,12 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
   state.cycleProgress -= state.cycleDuration;
   state.cycleCount += 1;
 
+  const milestone = MILESTONES[state.milestoneIndex];
+  const webEffects = computeWebEffects(state.unlockedWebNodes);
+  const extraCool = Math.round(webEffects.suspicionReduction * 10);
+
   for (const mb of state.town.mailboxes) {
-    mb.heat = Math.max(0, mb.heat - MAILBOX_CYCLE_COOLDOWN);
+    mb.heat = Math.max(0, mb.heat - MAILBOX_CYCLE_COOLDOWN - extraCool);
     if (mb.lockedCycles > 0) {
       mb.lockedCycles -= 1;
       if (mb.lockedCycles === 0) {
@@ -1041,10 +1043,7 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
       }
     }
   }
-  state.town.suspicion = Math.max(0, state.town.suspicion - 4);
-
-  const milestone = MILESTONES[state.milestoneIndex];
-  const webEffects = computeWebEffects(state.unlockedWebNodes);
+  state.town.suspicion = Math.max(0, state.town.suspicion - 4 - extraCool);
   const effectiveDemand = milestone.demand + webEffects.demandBonus;
   const flowCap = Math.floor(state.analysis.maxFlow);
   const delivered = state.analysis.connected ? Math.min(effectiveDemand, flowCap) : 0;
