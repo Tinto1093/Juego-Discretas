@@ -23,8 +23,6 @@ export interface ModalCallbacks {
   onShowAltInNetwork: () => void;
 }
 
-const BRANCH_ORDER: WebBranchId[] = ['tienda_ux', 'opsec_cripto', 'logistica_grafos'];
-
 function formatEffects(effects: WebUpgradeEffects): string[] {
   const tags: string[] = [];
   if (effects.priceBonus) tags.push(`+$${effects.priceBonus.toFixed(1)} precio`);
@@ -60,8 +58,7 @@ export class ModalController {
 
   private readonly pcBackdrop: HTMLElement;
   private readonly pcDialog: HTMLElement;
-  private svgLayer: SVGSVGElement | null = null;
-  private dagGridEl: HTMLElement | null = null;
+  private selectedWebNodeId: string = 'ux_catalog';
   private lastPcSig = '';
 
   private readonly graphBackdrop: HTMLElement;
@@ -112,12 +109,6 @@ export class ModalController {
     this.dialogueBox.className = 'npc-dialogue';
 
     root.append(this.pcBackdrop, this.graphBackdrop, this.dialogueBox);
-
-    window.addEventListener('resize', () => {
-      if (this.currentState?.carlitosPcOpen) {
-        this.drawDagConnectors(this.currentState);
-      }
-    });
   }
 
   closeCarlitosPc(state: GameState): void {
@@ -165,6 +156,7 @@ export class ModalController {
       state.unlockedWebNodes.join(','),
       state.reviews.length,
       state.reviews[0]?.id ?? '',
+      this.selectedWebNodeId,
     ].join('|');
 
     if (sig === this.lastPcSig) return;
@@ -419,6 +411,14 @@ export class ModalController {
   private renderCarlitosPc(state: GameState): void {
     this.pcDialog.innerHTML = '';
     const effects = computeWebEffects(state.unlockedWebNodes);
+    const unlockedSet = new Set(state.unlockedWebNodes);
+
+    if (!WEB_DAG_NODES.some((n) => n.id === this.selectedWebNodeId)) {
+      const firstAvail = WEB_DAG_NODES.find(
+        (n) => !unlockedSet.has(n.id) && canUnlockWebNode(state.unlockedWebNodes, n.id, state.budget).ok,
+      );
+      this.selectedWebNodeId = firstAvail?.id ?? WEB_DAG_NODES[0].id;
+    }
 
     const header = document.createElement('div');
     header.className = 'pc-modal-header';
@@ -428,13 +428,12 @@ export class ModalController {
     titleWrap.innerHTML = `
       <div class="pc-avatar">C</div>
       <div>
-        <h2>PC de Carlitos · Plataforma Web (DAG)</h2>
+        <h2>PC de Carlitos · Árbol Web</h2>
         <p class="pc-subtitle">
           Dinero: <strong>$${state.budget}</strong> ·
           Reputación: <strong>${state.reputation.toFixed(1)}★</strong> ·
-          Bonos: +$${effects.priceBonus.toFixed(1)} precio,
-          -${Math.round(effects.shippingDiscountPct * 100)}% envío,
-          +${effects.qualityRetentionBonus}% calidad
+          Web: <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong> ·
+          Bonos: +$${effects.priceBonus.toFixed(1)}, -${Math.round(effects.shippingDiscountPct * 100)}% envío, +${effects.qualityRetentionBonus}% cal
         </p>
       </div>
     `;
@@ -455,9 +454,9 @@ export class ModalController {
     if (state.town.rawMushrooms > 0) {
       orderInfo.innerHTML = `<strong>Lote pendiente:</strong> ${state.town.rawMushrooms} hongos de Pollito (${state.town.rawQuality}% calidad).`;
     } else if (state.town.registeredOrders > 0) {
-      orderInfo.innerHTML = `<strong>Paquetes listos:</strong> ${state.town.registeredOrders} uds esperando envío en los buzones del pueblo.`;
+      orderInfo.innerHTML = `<strong>Paquetes listos:</strong> ${state.town.registeredOrders} uds esperando envío en los buzones.`;
     } else {
-      orderInfo.innerHTML = `<strong>Tienda al día:</strong> Recoge hongos con Pollito o pasa a la Red [Tab].`;
+      orderInfo.innerHTML = `<strong>Tienda al día:</strong> Haz clic en un nodo del árbol para ver su detalle o doble clic para desbloquear.`;
     }
 
     orderBar.appendChild(orderInfo);
@@ -477,54 +476,117 @@ export class ModalController {
     this.pcDialog.appendChild(orderBar);
 
     const body = document.createElement('div');
-    body.className = 'pc-modal-body';
+    body.className = 'pc-modal-body pc-tree-layout';
 
-    const dagSection = document.createElement('div');
-    dagSection.className = 'pc-dag-section';
+    // Columna izquierda: Tablero del Árbol de Progresión
+    const treeWrap = document.createElement('div');
+    treeWrap.className = 'pc-tree-wrap';
 
-    const dagHeader = document.createElement('div');
-    dagHeader.className = 'pc-section-title';
-    dagHeader.textContent = `Mejoras web (${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length})`;
-    dagSection.appendChild(dagHeader);
+    const legendRow = document.createElement('div');
+    legendRow.className = 'pc-tree-legend';
+    legendRow.innerHTML = `
+      <span><i style="background:${WEB_BRANCH_META.tienda_ux.accentColor}"></i>Tienda</span>
+      <span><i style="background:${WEB_BRANCH_META.opsec_cripto.accentColor}"></i>OpSec</span>
+      <span><i style="background:${WEB_BRANCH_META.logistica_grafos.accentColor}"></i>Logística</span>
+      <span><i style="background:#10B981"></i>Activa</span>
+    `;
+    treeWrap.appendChild(legendRow);
 
-    const dagGrid = document.createElement('div');
-    dagGrid.className = 'pc-dag-grid';
-    this.dagGridEl = dagGrid;
+    const board = document.createElement('div');
+    board.className = 'pc-tree-board';
 
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'pc-dag-svg');
-    this.svgLayer = svg;
-    dagGrid.appendChild(svg);
+    const TREE_W = 680;
+    const TREE_H = 460;
+    const NODE_H = 54;
 
-    const unlockedSet = new Set(state.unlockedWebNodes);
+    const positions: Record<string, { x: number; y: number }> = {
+      __web_root__: { x: 340, y: 42 },
+      ux_catalog: { x: 120, y: 148 },
+      op_alias: { x: 340, y: 148 },
+      log_routing: { x: 560, y: 148 },
+      ux_reviews: { x: 95, y: 272 },
+      op_pgp: { x: 255, y: 272 },
+      log_coldchain: { x: 425, y: 272 },
+      log_packaging: { x: 585, y: 272 },
+      ux_gourmet: { x: 125, y: 398 },
+      op_escrow: { x: 310, y: 398 },
+      log_automesh: { x: 505, y: 398 },
+    };
 
-    for (const branchId of BRANCH_ORDER) {
-      const meta = WEB_BRANCH_META[branchId];
-      const lane = document.createElement('div');
-      lane.className = 'pc-dag-lane';
+    const svg = this.buildTreeSvg(TREE_W, TREE_H, NODE_H, positions, unlockedSet);
+    board.appendChild(svg);
 
-      const laneLabel = document.createElement('div');
-      laneLabel.className = 'pc-lane-label';
-      laneLabel.style.borderLeftColor = meta.accentColor;
-      laneLabel.textContent = meta.name;
-      lane.appendChild(laneLabel);
+    // Nodo raíz fijo: Web v0.1
+    const rootNode = document.createElement('div');
+    rootNode.className = 'pc-tree-node root unlocked';
+    rootNode.style.left = `${positions.__web_root__.x}px`;
+    rootNode.style.top = `${positions.__web_root__.y}px`;
+    rootNode.innerHTML = `
+      <div class="pc-tree-node-stripe" style="background:#222428"></div>
+      <div class="pc-tree-node-title">Web v0.1</div>
+      <div class="pc-tree-node-status">En línea</div>
+    `;
+    board.appendChild(rootNode);
 
-      for (const tier of [1, 2, 3] as const) {
-        const tierCol = document.createElement('div');
-        tierCol.className = 'pc-tier-col';
-        const nodesInSlot = WEB_DAG_NODES.filter(
-          (n) => n.branch === branchId && n.tier === tier,
-        );
-        for (const node of nodesInSlot) {
-          tierCol.appendChild(this.createDagCard(state, node, unlockedSet, meta.accentColor));
+    // 10 Nodos del árbol de progresión
+    for (const node of WEB_DAG_NODES) {
+      const pos = positions[node.id];
+      if (!pos) continue;
+      const meta = WEB_BRANCH_META[node.branch];
+      const isUnlocked = unlockedSet.has(node.id);
+      const prereqsMet = node.prerequisites.every((p) => unlockedSet.has(p));
+      const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
+      const isSelected = this.selectedWebNodeId === node.id;
+
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = [
+        'pc-tree-node',
+        isUnlocked ? 'unlocked' : check.ok ? 'available' : prereqsMet ? 'affordable-locked' : 'locked',
+        isSelected ? 'selected' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      el.style.left = `${pos.x}px`;
+      el.style.top = `${pos.y}px`;
+      el.style.setProperty('--branch-accent', meta.accentColor);
+
+      const statusText = isUnlocked
+        ? '✓ Activa'
+        : prereqsMet
+          ? `$${node.cost}`
+          : `🔒 $${node.cost}`;
+
+      el.innerHTML = `
+        <div class="pc-tree-node-stripe" style="background:${isUnlocked ? '#10B981' : meta.accentColor}"></div>
+        <div class="pc-tree-node-title">${node.label}</div>
+        <div class="pc-tree-node-status">${statusText}</div>
+      `;
+
+      el.onclick = () => {
+        this.selectedWebNodeId = node.id;
+        this.update(state);
+      };
+
+      el.ondblclick = () => {
+        if (!isUnlocked && check.ok) {
+          unlockWebUpgrade(state, node.id);
+          this.update(state);
+          this.callbacks.onStateChanged();
         }
-        lane.appendChild(tierCol);
-      }
+      };
 
-      dagGrid.appendChild(lane);
+      board.appendChild(el);
     }
 
-    dagSection.appendChild(dagGrid);
+    treeWrap.appendChild(board);
+
+    // Columna derecha: Inspector del nodo seleccionado + Reseñas
+    const sidebar = document.createElement('div');
+    sidebar.className = 'pc-tree-sidebar';
+
+    const selectedNode = WEB_DAG_NODES.find((n) => n.id === this.selectedWebNodeId) ?? WEB_DAG_NODES[0];
+    sidebar.appendChild(this.createNodeInspector(state, selectedNode, unlockedSet));
 
     const reviewsSection = document.createElement('div');
     reviewsSection.className = 'pc-reviews-section';
@@ -548,31 +610,148 @@ export class ModalController {
     }
 
     reviewsSection.appendChild(revList);
-    body.append(dagSection, reviewsSection);
-    this.pcDialog.appendChild(body);
+    sidebar.appendChild(reviewsSection);
 
-    requestAnimationFrame(() => this.drawDagConnectors(state));
+    body.append(treeWrap, sidebar);
+    this.pcDialog.appendChild(body);
   }
 
-  private createDagCard(
+  private buildTreeSvg(
+    width: number,
+    height: number,
+    nodeHeight: number,
+    positions: Record<string, { x: number; y: number }>,
+    unlockedSet: ReadonlySet<string>,
+  ): SVGSVGElement {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'pc-tree-svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+
+    const defs = document.createElementNS(NS, 'defs');
+    const markerPalette: Array<{ id: string; color: string }> = [
+      { id: 'arrow-unlocked', color: '#10B981' },
+      { id: 'arrow-locked', color: '#94A3B8' },
+      { id: 'arrow-tienda_ux', color: WEB_BRANCH_META.tienda_ux.accentColor },
+      { id: 'arrow-opsec_cripto', color: WEB_BRANCH_META.opsec_cripto.accentColor },
+      { id: 'arrow-logistica_grafos', color: WEB_BRANCH_META.logistica_grafos.accentColor },
+    ];
+
+    for (const m of markerPalette) {
+      const marker = document.createElementNS(NS, 'marker');
+      marker.setAttribute('id', m.id);
+      marker.setAttribute('viewBox', '0 0 10 10');
+      marker.setAttribute('refX', '8');
+      marker.setAttribute('refY', '5');
+      marker.setAttribute('markerWidth', '6');
+      marker.setAttribute('markerHeight', '6');
+      marker.setAttribute('orient', 'auto');
+      const arrowPath = document.createElementNS(NS, 'path');
+      arrowPath.setAttribute('d', 'M 0 1.5 L 8 5 L 0 8.5 z');
+      arrowPath.setAttribute('fill', m.color);
+      marker.appendChild(arrowPath);
+      defs.appendChild(marker);
+    }
+    svg.appendChild(defs);
+
+    const halfH = nodeHeight / 2;
+
+    const addConnector = (
+      fromId: string,
+      toId: string,
+      branch: WebBranchId,
+      fromActive: boolean,
+      toActive: boolean,
+      elbowOffset = 0,
+    ): void => {
+      const p1 = positions[fromId];
+      const p2 = positions[toId];
+      if (!p1 || !p2) return;
+
+      const x1 = p1.x;
+      const y1 = p1.y + halfH;
+      const x2 = p2.x;
+      const y2 = p2.y - halfH - 2;
+      const midY = Math.round((y1 + y2) * 0.5) + elbowOffset;
+
+      const isSelectedLink =
+        this.selectedWebNodeId === fromId || this.selectedWebNodeId === toId;
+      const bothActive = fromActive && toActive;
+      const color = bothActive
+        ? '#10B981'
+        : fromActive
+          ? WEB_BRANCH_META[branch].accentColor
+          : '#94A3B8';
+      const markerId = bothActive
+        ? 'arrow-unlocked'
+        : fromActive
+          ? `arrow-${branch}`
+          : 'arrow-locked';
+
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', color);
+      path.setAttribute(
+        'stroke-width',
+        isSelectedLink ? '3.5' : bothActive ? '2.8' : fromActive ? '2.4' : '1.7',
+      );
+      if (!fromActive) {
+        path.setAttribute('stroke-dasharray', '5 4');
+      }
+      path.setAttribute('marker-end', `url(#${markerId})`);
+      svg.appendChild(path);
+    };
+
+    // Conexiones desde la raíz Web v0.1 hacia los 3 nodos Nivel 1
+    for (const rootChildId of ['ux_catalog', 'op_alias', 'log_routing'] as const) {
+      const node = WEB_DAG_NODES.find((n) => n.id === rootChildId);
+      if (node) {
+        addConnector('__web_root__', node.id, node.branch, true, unlockedSet.has(node.id));
+      }
+    }
+
+    // Conexiones entre mejoras del DAG
+    for (const node of WEB_DAG_NODES) {
+      node.prerequisites.forEach((prereqId, idx) => {
+        const offset = node.prerequisites.length > 1 ? (idx === 0 ? -7 : 7) : 0;
+        addConnector(
+          prereqId,
+          node.id,
+          node.branch,
+          unlockedSet.has(prereqId),
+          unlockedSet.has(node.id),
+          offset,
+        );
+      });
+    }
+
+    return svg;
+  }
+
+  private createNodeInspector(
     state: GameState,
     node: WebUpgradeNode,
     unlockedSet: ReadonlySet<string>,
-    accentColor: string,
   ): HTMLElement {
+    const meta = WEB_BRANCH_META[node.branch];
     const isUnlocked = unlockedSet.has(node.id);
     const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
 
     const card = document.createElement('div');
-    card.className = `pc-dag-card${isUnlocked ? ' unlocked' : check.ok ? ' available' : ' locked'}`;
-    card.dataset.nodeId = node.id;
-    card.style.setProperty('--branch-accent', accentColor);
+    card.className = `pc-inspector-card${isUnlocked ? ' unlocked' : ''}`;
+    card.style.borderTopColor = meta.accentColor;
 
-    const top = document.createElement('div');
-    top.className = 'pc-dag-card-top';
-    top.innerHTML = `
-      <span class="pc-dag-name">${node.label}</span>
-      <span class="pc-dag-cost">${isUnlocked ? 'Activa' : `$${node.cost}`}</span>
+    const head = document.createElement('div');
+    head.className = 'pc-dag-card-top';
+    head.innerHTML = `
+      <div>
+        <div class="pc-inspector-branch" style="color:${meta.accentColor}">${meta.name} · Nivel ${node.tier}</div>
+        <div class="pc-dag-name" style="font-size:13.5px">${node.label}</div>
+      </div>
+      <span class="pc-dag-cost">${isUnlocked ? '✓ Activa' : `$${node.cost}`}</span>
     `;
 
     const desc = document.createElement('div');
@@ -588,39 +767,42 @@ export class ModalController {
       effectsRow.appendChild(pill);
     }
 
-    const footer = document.createElement('div');
-    footer.className = 'pc-dag-footer';
-
-    if (node.prerequisites.length > 0) {
-      const prereqNames = node.prerequisites
-        .map((pid) => WEB_DAG_NODES.find((n) => n.id === pid)?.label ?? pid)
-        .join(' + ');
-      const prereqEl = document.createElement('span');
-      prereqEl.className = 'pc-prereq-text';
-      prereqEl.textContent = `Req: ${prereqNames}`;
-      footer.appendChild(prereqEl);
+    const prereqsEl = document.createElement('div');
+    prereqsEl.className = 'pc-prereq-text';
+    if (node.prerequisites.length === 0) {
+      prereqsEl.textContent = 'Prerrequisito: Web v0.1 (✓)';
     } else {
-      const rootEl = document.createElement('span');
-      rootEl.className = 'pc-prereq-text';
-      rootEl.textContent = 'Nivel 1';
-      footer.appendChild(rootEl);
+      const reqList = node.prerequisites
+        .map((pid) => {
+          const pNode = WEB_DAG_NODES.find((n) => n.id === pid);
+          const done = unlockedSet.has(pid);
+          return `${done ? '✓' : '🔒'} ${pNode?.label ?? pid}`;
+        })
+        .join(' · ');
+      prereqsEl.textContent = `Requiere: ${reqList}`;
     }
+
+    card.append(head, desc, effectsRow, prereqsEl);
 
     if (!isUnlocked) {
       const btn = document.createElement('button');
       btn.className = 'btn pc-unlock-btn';
+      btn.style.width = '100%';
+      btn.style.marginTop = '4px';
       btn.disabled = !check.ok;
-      btn.textContent = check.ok ? 'Desbloquear' : check.missingPrerequisites.length > 0 ? 'Bloqueada' : 'Falta $';
-      if (check.reason) btn.title = check.reason;
+      btn.textContent = check.ok
+        ? `Desbloquear ($${node.cost})`
+        : check.missingPrerequisites.length > 0
+          ? 'Bloqueada (faltan requisitos)'
+          : `Dinero insuficiente ($${node.cost})`;
       btn.onclick = () => {
         unlockWebUpgrade(state, node.id);
         this.update(state);
         this.callbacks.onStateChanged();
       };
-      footer.appendChild(btn);
+      card.appendChild(btn);
     }
 
-    card.append(top, desc, effectsRow, footer);
     return card;
   }
 
@@ -636,59 +818,5 @@ export class ModalController {
       <div class="pc-review-comment">“${review.comment}”</div>
     `;
     return item;
-  }
-
-  private drawDagConnectors(state: GameState): void {
-    const svg = this.svgLayer;
-    const grid = this.dagGridEl;
-    if (!svg || !grid) return;
-
-    const gridRect = grid.getBoundingClientRect();
-    if (gridRect.width === 0 || gridRect.height === 0) return;
-
-    svg.setAttribute('width', String(gridRect.width));
-    svg.setAttribute('height', String(gridRect.height));
-    svg.setAttribute('viewBox', `0 0 ${gridRect.width} ${gridRect.height}`);
-    svg.innerHTML = '';
-
-    const cardBoxes = new Map<string, DOMRect>();
-    grid.querySelectorAll<HTMLElement>('.pc-dag-card[data-node-id]').forEach((el) => {
-      const id = el.dataset.nodeId;
-      if (id) cardBoxes.set(id, el.getBoundingClientRect());
-    });
-
-    const unlockedSet = new Set(state.unlockedWebNodes);
-
-    for (const node of WEB_DAG_NODES) {
-      const toRect = cardBoxes.get(node.id);
-      if (!toRect) continue;
-
-      for (const prereqId of node.prerequisites) {
-        const fromRect = cardBoxes.get(prereqId);
-        if (!fromRect) continue;
-
-        const x1 = fromRect.right - gridRect.left;
-        const y1 = fromRect.top + fromRect.height * 0.5 - gridRect.top;
-        const x2 = toRect.left - gridRect.left;
-        const y2 = toRect.top + toRect.height * 0.5 - gridRect.top;
-
-        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        line.setAttribute('x1', x1.toFixed(1));
-        line.setAttribute('y1', y1.toFixed(1));
-        line.setAttribute('x2', x2.toFixed(1));
-        line.setAttribute('y2', y2.toFixed(1));
-        const active = unlockedSet.has(prereqId) && unlockedSet.has(node.id);
-        const ready = unlockedSet.has(prereqId);
-        line.setAttribute(
-          'stroke',
-          active ? '#10B981' : ready ? WEB_BRANCH_META[node.branch].accentColor : '#CBD5E1',
-        );
-        line.setAttribute('stroke-width', active ? '2.5' : '1.8');
-        if (!ready) {
-          line.setAttribute('stroke-dasharray', '5 4');
-        }
-        svg.appendChild(line);
-      }
-    }
   }
 }
