@@ -11,11 +11,11 @@ import {
   POLLITO_BASE_QUALITY,
 } from './constants';
 import {
+  buildNpcDialogue,
   getNodeById,
   upgradeNodeInInterior,
 } from './engine';
 import type { Direction, GameState, InteriorKind } from './state';
-import { buildNpcDialogue } from './town';
 
 export type InteriorStationAction =
   | 'collect_pollito'

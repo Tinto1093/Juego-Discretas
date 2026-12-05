@@ -4,17 +4,18 @@ import {
   TOWN_ROWS,
 } from './constants';
 import {
+  buildNpcDialogue,
   collectFromPollito,
   dispatchFromMailbox,
   isRestaurantUnlocked,
   registerOrderWithCarlitos,
 } from './engine';
+export { buildNpcDialogue };
 import { enterInterior } from './interiors';
 import type {
   Direction,
   GameState,
   InteriorKind,
-  NpcDialogueState,
 } from './state';
 
 export type TownTileKind =
@@ -355,72 +356,6 @@ export function moveTownPlayer(
   if (moved) {
     state.town.walkPhase = (state.town.walkPhase + dtSeconds * 8) % 4;
   }
-}
-
-export function buildNpcDialogue(
-  state: GameState,
-  npcId: TownNpcDef['id'],
-): NpcDialogueState {
-  if (npcId === 'pollito') {
-    const hasRaw = state.town.rawMushrooms > 0;
-    return {
-      npcId: 'pollito',
-      speaker: 'Pollito',
-      subtitle: 'Proveedor · Granja familiar',
-      spriteId: 'char_pollito',
-      text: hasRaw
-        ? `Ya llevas ${state.town.rawMushrooms} hongos en la mochila. Llévaselos a Carlitos antes que cojan olor a vaca.`
-        : 'Tengo hongos frescos recién sacados del potrero de las vacas. Son baratísimos, aunque no pidas milagros de calidad.',
-      options: hasRaw
-        ? [{ id: 'close', label: 'Seguir camino', action: 'close' }]
-        : [
-            { id: 'collect', label: 'Recoger 4 hongos (30% cal)', action: 'collect_pollito' },
-            { id: 'close', label: 'Luego paso', action: 'close' },
-          ],
-    };
-  }
-
-  if (npcId === 'carlitos') {
-    const hasRaw = state.town.rawMushrooms > 0;
-    const options: NpcDialogueState['options'] = [];
-    if (hasRaw) {
-      options.push({
-        id: 'register',
-        label: `Subir ${state.town.rawMushrooms} hongos a la web`,
-        action: 'register_carlitos',
-      });
-    }
-    options.push({ id: 'open_pc', label: 'Abrir PC (Árbol Web)', action: 'open_pc' });
-    options.push({ id: 'close', label: 'Hablar luego', action: 'close' });
-
-    return {
-      npcId: 'carlitos',
-      speaker: 'Carlitos',
-      subtitle: 'Dev peruano · Pijama Pony',
-      spriteId: 'char_carlitos',
-      text: hasRaw
-        ? '¡Habla causa! Qué buen lote trajiste. Sube esos pedidos a la tienda y repártelos por distintos buzones para no levantar sospecha.'
-        : '¡Asu mare! Con esta pijama de pony morada programo el doble de rápido. Entra a mi casa o abre la PC para mejorar la web.',
-      options,
-    };
-  }
-
-  const susp = state.town.suspicion;
-  const text =
-    susp >= 75
-      ? 'Oficial Vargas: "Tenemos reportes de envíos raros en los buzones del pueblo. Un paso en falso y decomisamos el lote."'
-      : susp >= 35
-        ? 'Oficial Vargas: "Andan usando demasiado el mismo buzón últimamente. Estamos vigilando las esquinas."'
-        : 'Oficial Vargas: "Todo tranquilo por el pueblo. Si ves paquetes raros en los buzones avísame."';
-
-  return {
-    npcId: 'police',
-    speaker: 'Oficial Vargas',
-    subtitle: `Sospecha actual: ${susp}%`,
-    spriteId: 'npc_police',
-    text,
-    options: [{ id: 'close', label: 'Todo bien, oficial', action: 'close' }],
-  };
 }
 
 export function applyDialogueOption(
