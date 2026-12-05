@@ -38,7 +38,7 @@
 ### 2.2 Tono y Personajes (Parodia Humorística con "Doble Fachada" — Apta para Sustentar en UNAL)
 Todo el juego maneja una **parodia cómica con doble fachada** (*"Hongos Gourmet / Adaptógenos Artesanales sin registro INVIMA"*):
 - **Jugador:** emprendedor que arranca caminando en el pueblo y termina orquestando una red logística basada en teoría de grafos.
-- **Carlitos** *(cameo a Lenny; desarrollador afroperuano)*: vive en su casa del pueblo. Su PC alberga la tienda online y el **Árbol de Progresión de la Página Web (DAG)** junto con el historial de reseñas (`1★–5★`).
+- **Carlitos** *(cameo a Lenny; desarrollador con rasgos peruanos vestido con pijama de My Little Pony morada)*: vive en su casa del pueblo. Su PC alberga la tienda online y el **Árbol de Progresión de la Página Web (DAG)** junto con el historial de reseñas (`1★–5★`).
 - **Pollito** *(cameo humorístico a Buba; proveedor con rasgos asiáticos y su granja/potrero a las afueras)*: provee los primeros hongos sacados de estiércol de vaca (**calidad base `30%`**), lo que provoca quejas y reseñas de `1★` hasta que el jugador construye secaderos, empaques o mejora sus instalaciones.
 - **Policía / Sanidad (INVIMA) / DIAN** *(antagonista planificado para Fase 3)*: cierran granjas clandestinas, ponen retenes sobre las rutas críticas del grafo y auditan cripto sin lavar.
 
@@ -111,16 +111,13 @@ c:\Proyectos\web-juego-matematicas-discretas\
 4. **Kruskal MST (`kruskal.ts`):** corre sobre la proyección no dirigida tanto de la red construida como del grafo completo entre los nodos colocados para calcular `Eficiencia MST %` sin construir por el jugador.
 5. **DAG (`dag.ts`):** `validateDag()` implementa ordenamiento topológico de Kahn (detecta ciclos y prerrequisitos faltantes), `canUnlockDagNode()` valida prerrequisitos y presupuesto, y `aggregateDagEffects()` suma bonificaciones de los nodos desbloqueados.
 
-### 3.3 Sistema de 3 Vistas Conectadas (`viewMode: 'town' | 'network' | 'interior'`)
+### 3.3 Sistema de 3 Vistas Conectadas y UI Minimalista (`viewMode: 'town' | 'network' | 'interior'`)
+- **Estilo visual UI:** bordes 100% rectos (`border-radius: 0`), cero textos largos en pantalla y **ningún número de matemáticas discretas en el HUD principal**. Todas las métricas matemáticas (`|f*|`, `(S*, T*)`, `δ(s,t)`, `Eficiencia MST`, `DAG Kahn`) viven en el menú dedicado **`Grafos [G]`** (`GraphModal`) o en la capa visual **`Alt`**.
 1. **Vista Pueblo (`town` — mapa fijo `26×20`, `TOWN_TILE_SIZE = 48`):**
-   - Jugador camina con `WASD` o Flechas (`4.6` tiles/seg) con colisión AABB contra árboles, cercas, agua y edificios.
-   - 5 edificios con puertas interactivas (`E`):
-     - **Tu Casa** `(4,4)` — inicio.
-     - **Casa de Carlitos** `(16,4)` — abre interior con **PC de Carlitos (DAG Web + Reseñas)** y estación para registrar pedidos manuales.
-     - **Oficina de Correo** `(10,10)` — despacha paquetes manuales iniciales (cobra pesos y genera reseña según calidad).
-     - **Granja de Pollito** `(3,14)` — potrero cercado; recoges lotes de `4` hongos crudos con calidad base **`30%`**.
-     - **Restaurante Gourmet** `(19,11)` — actualmente **en obra** (`RESTAURANT_UNLOCK_REPUTATION = 4.0★` + red activa como meta narrativa base).
-   - NPCs presentes en el pueblo: **Carlitos**, **Pollito** y **Oficial Vargas** (placeholder visual para la mecánica policial de Fase 3).
+   - Jugador camina con `WASD` o Flechas (`4.6` tiles/seg) con colisión AABB contra árboles, cercas, agua, buzones y edificios.
+   - **Diálogos con NPCs (`E`):** hablar con **Carlitos**, **Pollito** o el **Oficial Vargas** abre la caja de diálogo inferior con su retrato pixel-art y opciones (`[1]`, `[2]`, `[Esc]`).
+   - **4 Buzones con Sospecha (`mb_norte`, `mb_plaza`, `mb_este`, `mb_sur`):** los pedidos registrados con Carlitos se envían desde cualquiera de los 4 buzones distribuidos en el pueblo (`E`), nunca desde una oficina central. Usar repetidamente el mismo buzón eleva su barra de calor y la **Sospecha** policial (hasta bloquearlo temporalmente o sufrir decomiso al `100%`); rotar entre buzones enfría los demás.
+   - Edificios con puertas (`E`): **Tu Casa** `(4,4)`, **Casa de Carlitos** `(16,4)`, **Estación de Vigilancia** `(10,10)`, **Granja de Pollito** `(3,14)` y **Restaurante Gourmet** `(19,11)` (en obra hasta `4.0★` + red activa).
 2. **Vista Red Completa (`network` — mapa `24×15`, `TILE_SIZE = 56`, tecla `Tab` o `M`):**
    - Conexiones válidas entre etapas: `source -> dryer`, `dryer -> dryer|packer`, `packer -> packer|market`.
    - Herramientas: `1` Bosque (`$40`), `2` Secadero (`$55`), `3` Empaque (`$65`), `4` Mercado (`$40`), `5` Sendero (`cap=10`, `costo = max(10, round(w*10))`, máx. `4` paralelos por par), `0` Mover, `6` Borrar (reembolso `50%`).

@@ -11,6 +11,12 @@ import {
   BASE_SALE_PRICE,
   DRYER_BASE_QUALITY_BONUS,
   EDGE_SPECS,
+  MAILBOX_CYCLE_COOLDOWN,
+  MAILBOX_HEAT_PER_USE,
+  MAILBOX_LOCK_CYCLES,
+  MAILBOX_LOCK_THRESHOLD,
+  MAILBOX_OTHER_COOLDOWN_ON_ROTATE,
+  MAILBOX_REPEAT_PENALTY,
   MANUAL_POLLITO_BATCH_QTY,
   MANUAL_POST_BASE_REWARD,
   MAX_NODE_UPGRADE_LEVEL,
@@ -31,6 +37,7 @@ import {
   REFUND_RATIO,
   RESTAURANT_UNLOCK_REPUTATION,
   SHIPPING_COST_PER_WEIGHT,
+  SUSPICION_FINE_AMOUNT,
   type NodeKind,
 } from './constants';
 import { computeEdgeMetrics, getCell } from './map';
@@ -811,13 +818,13 @@ export function upgradeNodeInInterior(
 export function collectFromPollito(state: GameState): ActionValidation {
   state.town.rawMushrooms += MANUAL_POLLITO_BATCH_QTY;
   state.town.rawQuality = POLLITO_BASE_QUALITY;
-  state.statusMessage = `Recogiste ${MANUAL_POLLITO_BATCH_QTY} hongos frescos de Pollito (${POLLITO_BASE_QUALITY}% calidad). Llévalos donde Carlitos.`;
+  state.statusMessage = `+${MANUAL_POLLITO_BATCH_QTY} hongos de Pollito (${POLLITO_BASE_QUALITY}% cal). Llévalos a Carlitos.`;
   return { ok: true };
 }
 
 export function registerOrderWithCarlitos(state: GameState): ActionValidation {
   if (state.town.rawMushrooms <= 0) {
-    const reason = 'No tienes hongos frescos. Visita primero la granja de Pollito.';
+    const reason = 'Sin hongos frescos. Ve con Pollito.';
     state.statusMessage = reason;
     return { ok: false, reason };
   }
@@ -827,13 +834,78 @@ export function registerOrderWithCarlitos(state: GameState): ActionValidation {
   state.town.registeredQuality = state.town.rawQuality || POLLITO_BASE_QUALITY;
   state.town.rawMushrooms = 0;
   state.town.rawQuality = 0;
-  state.statusMessage = `Carlitos registró ${state.town.registeredOrders} pedidos en la web (${state.town.registeredQuality}% calidad). Despáchalos en el Correo.`;
+  state.statusMessage = `Carlitos subió ${state.town.registeredOrders} paquetes (${state.town.registeredQuality}%). Úsalos en algún buzón.`;
   return { ok: true };
 }
 
-export function dispatchAtPostOffice(state: GameState): ActionValidation {
+export function dispatchFromMailbox(
+  state: GameState,
+  mailboxId?: string,
+): ActionValidation {
   if (state.town.registeredOrders <= 0) {
-    const reason = 'No hay pedidos registrados para despachar. Pasa primero donde Carlitos.';
+    const reason = 'Sin paquetes registrados. Pasa donde Carlitos.';
+    state.statusMessage = reason;
+    return { ok: false, reason };
+  }
+
+  const mb = mailboxId
+    ? state.town.mailboxes.find((m) => m.id === mailboxId)
+    : state.town.mailboxes.find((m) => m.lockedCycles === 0) ?? state.town.mailboxes[0];
+
+  if (!mb) {
+    const reason = 'Buzón no encontrado.';
+    state.statusMessage = reason;
+    return { ok: false, reason };
+  }
+
+  if (mb.lockedCycles > 0) {
+    const reason = `${mb.name} vigilado (${mb.lockedCycles} ciclos). Usa otro buzón.`;
+    state.statusMessage = reason;
+    return { ok: false, reason };
+  }
+
+  const wasRepeated = state.town.lastMailboxId === mb.id;
+  if (mb.heat >= 50 || wasRepeated) {
+    state.town.suspicion = clamp(
+      state.town.suspicion + (wasRepeated ? 30 : 20),
+      0,
+      100,
+    );
+  } else {
+    state.town.suspicion = clamp(state.town.suspicion - 8, 0, 100);
+  }
+
+  mb.heat = clamp(
+    mb.heat + MAILBOX_HEAT_PER_USE + (wasRepeated ? MAILBOX_REPEAT_PENALTY : 0),
+    0,
+    100,
+  );
+  if (mb.heat >= MAILBOX_LOCK_THRESHOLD) {
+    mb.lockedCycles = MAILBOX_LOCK_CYCLES;
+  }
+
+  for (const other of state.town.mailboxes) {
+    if (other.id !== mb.id) {
+      other.heat = clamp(other.heat - MAILBOX_OTHER_COOLDOWN_ON_ROTATE, 0, 100);
+    }
+  }
+  state.town.lastMailboxId = mb.id;
+
+  if (state.town.suspicion >= 100) {
+    const fine = Math.min(state.budget, SUSPICION_FINE_AMOUNT);
+    state.budget -= fine;
+    state.town.registeredOrders = 0;
+    state.town.registeredQuality = 0;
+    state.town.suspicion = 45;
+    state.activeDialogue = {
+      npcId: 'police',
+      speaker: 'Oficial Vargas',
+      subtitle: 'Decomiso en buzón',
+      spriteId: 'npc_police',
+      text: `¡Decomisamos ese paquete en ${mb.name}! Si repites tanto el mismo buzón nos das papaya. Multa: -$${fine}.`,
+      options: [{ id: 'close', label: 'Entendido', action: 'close' }],
+    };
+    const reason = `Decomiso en ${mb.name} (-$${fine}). Rota entre buzones.`;
     state.statusMessage = reason;
     return { ok: false, reason };
   }
@@ -859,14 +931,18 @@ export function dispatchAtPostOffice(state: GameState): ActionValidation {
   const review = evaluateQualityReview(
     effectiveQuality,
     state.cycleCount + state.town.manualDispatches,
-    'Correo Manual',
+    mb.name,
   );
   state.reputation = applyReviewToReputation(state.reputation, review, webEffects);
   state.reviews = [review, ...state.reviews].slice(0, 12);
   state.analysis = evaluateNetwork(state);
 
-  state.statusMessage = `Despachaste ${qty} pedidos (+$${payout}). Reseña ${review.stars}★ (${effectiveQuality}% calidad): sin secado ni empaque pierdes reputación. ¡Pulsa Tab para escalar tu red!`;
+  state.statusMessage = `${mb.name}: +$${payout} (${review.stars}★, ${effectiveQuality}% cal). Sospecha ${state.town.suspicion}%.`;
   return { ok: true };
+}
+
+export function dispatchAtPostOffice(state: GameState): ActionValidation {
+  return dispatchFromMailbox(state);
 }
 
 export function isRestaurantUnlocked(state: GameState): boolean {
@@ -888,6 +964,17 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
 
   state.cycleProgress -= state.cycleDuration;
   state.cycleCount += 1;
+
+  for (const mb of state.town.mailboxes) {
+    mb.heat = Math.max(0, mb.heat - MAILBOX_CYCLE_COOLDOWN);
+    if (mb.lockedCycles > 0) {
+      mb.lockedCycles -= 1;
+      if (mb.lockedCycles === 0) {
+        mb.heat = Math.min(mb.heat, 60);
+      }
+    }
+  }
+  state.town.suspicion = Math.max(0, state.town.suspicion - 4);
 
   const milestone = MILESTONES[state.milestoneIndex];
   const webEffects = computeWebEffects(state.unlockedWebNodes);

@@ -75,9 +75,8 @@ export function renderAltOverlay(
     ctx.fillStyle = isCut ? '#FEF2F2' : isDijkstra ? '#EFF6FF' : '#FBF9F5';
     ctx.strokeStyle = isCut ? '#DC2626' : isDijkstra ? '#2563EB' : '#B9B1A3';
     ctx.lineWidth = 1.25;
-    drawRoundedRect(ctx, bx, by, boxW, boxH, 4);
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeRect(bx, by, boxW, boxH);
 
     ctx.fillStyle = isCut ? '#991B1B' : isDijkstra ? '#1D4ED8' : '#222428';
     ctx.fillText(text, curve.mid.x, by + boxH * 0.5 + 0.5);
@@ -94,8 +93,7 @@ export function renderAltOverlay(
       const by = center.y - 16;
 
       ctx.fillStyle = inS ? '#2563EB' : '#DC2626';
-      drawRoundedRect(ctx, bx - 11, by - 8, 22, 16, 4);
-      ctx.fill();
+      ctx.fillRect(bx - 11, by - 8, 22, 16);
 
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(badge, bx, by + 0.5);
@@ -103,25 +101,4 @@ export function renderAltOverlay(
   }
 
   ctx.restore();
-}
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
 }

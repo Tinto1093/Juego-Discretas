@@ -313,31 +313,39 @@ export class SpriteRegistry {
   private drawCarlitosChar(px: PixelFn, frame: number): void {
     const bob = Math.abs(frame) % 2 === 1 ? -1 : 0;
 
-    // Afro hair (voluminous dark #1C1917)
-    px(4, 1 + bob, 8, 3, '#1C1917');
-    px(3, 2 + bob, 10, 3, '#1C1917');
-    // Afroperuano skin #6B4226
-    px(5, 4 + bob, 6, 4, '#6B4226');
-    // Glasses (#111827 frames, #BAE6FD lens highlight)
-    px(5, 5 + bob, 2, 2, '#111827');
-    px(9, 5 + bob, 2, 2, '#111827');
-    px(7, 5 + bob, 2, 1, '#111827');
-    px(5, 5 + bob, 1, 1, '#BAE6FD');
-    px(9, 5 + bob, 1, 1, '#BAE6FD');
-    // Blue dev hoodie (#2563EB)
-    px(4, 8 + bob, 8, 5, '#2563EB');
-    px(5, 8 + bob, 6, 1, '#1D4ED8');
-    px(6, 10 + bob, 4, 2, '#1E40AF');
-    // Sleeves & hands
-    px(3, 8 + bob, 1, 3, '#2563EB');
-    px(12, 8 + bob, 1, 3, '#2563EB');
-    px(3, 11 + bob, 1, 1, '#6B4226');
-    px(12, 11 + bob, 1, 1, '#6B4226');
-    // Pants & sneakers
-    px(5, 13, 2, 2, '#1F2937');
-    px(9, 13, 2, 2, '#1F2937');
-    px(5, 15, 2, 1, '#E2E8F0');
-    px(9, 15, 2, 1, '#E2E8F0');
+    // Cuerno y orejas de poni morada
+    px(7, 0 + bob, 2, 1, '#FACC15');
+    px(7, 1 + bob, 2, 1, '#C084FC');
+    px(3, 1 + bob, 2, 2, '#6D28D9');
+    px(11, 1 + bob, 2, 2, '#6D28D9');
+    // Capucha morada + crin fucsia
+    px(4, 2 + bob, 8, 2, '#7C3AED');
+    px(9, 2 + bob, 2, 2, '#EC4899');
+    px(3, 3 + bob, 1, 5, '#6D28D9');
+    px(12, 3 + bob, 1, 5, '#6D28D9');
+    // Cabello negro lacio y rasgos peruanos (piel cobriza/trigueña)
+    px(4, 3 + bob, 5, 1, '#18181B');
+    px(4, 4 + bob, 1, 2, '#18181B');
+    px(11, 4 + bob, 1, 2, '#18181B');
+    px(5, 4 + bob, 6, 4, '#C68652');
+    px(5, 7 + bob, 6, 1, '#A96838');
+    px(6, 5 + bob, 1, 1, '#1E293B');
+    px(9, 5 + bob, 1, 1, '#1E293B');
+    // Mameluco morado My Little Pony con pecho lila y estrella fucsia
+    px(4, 8 + bob, 8, 5, '#7C3AED');
+    px(6, 9 + bob, 4, 4, '#DDD6FE');
+    px(7, 10 + bob, 2, 2, '#EC4899');
+    px(6, 10 + bob, 4, 1, '#F472B6');
+    // Mangas moradas y manos
+    px(3, 8 + bob, 1, 3, '#7C3AED');
+    px(12, 8 + bob, 1, 3, '#7C3AED');
+    px(3, 11 + bob, 1, 1, '#C68652');
+    px(12, 11 + bob, 1, 1, '#C68652');
+    // Piernas moradas y pezuñas/botas oscuras
+    px(5, 13, 2, 2, '#6D28D9');
+    px(9, 13, 2, 2, '#6D28D9');
+    px(5, 15, 2, 1, '#4C1D95');
+    px(9, 15, 2, 1, '#4C1D95');
   }
 
   private drawPollitoChar(px: PixelFn, frame: number): void {

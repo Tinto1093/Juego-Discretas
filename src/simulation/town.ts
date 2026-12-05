@@ -5,11 +5,17 @@ import {
 } from './constants';
 import {
   collectFromPollito,
+  dispatchFromMailbox,
   isRestaurantUnlocked,
   registerOrderWithCarlitos,
 } from './engine';
 import { enterInterior } from './interiors';
-import type { Direction, GameState, InteriorKind } from './state';
+import type {
+  Direction,
+  GameState,
+  InteriorKind,
+  NpcDialogueState,
+} from './state';
 
 export type TownTileKind =
   | 'grass'
@@ -52,13 +58,14 @@ export interface TownNpcDef {
 }
 
 export interface TownInteractionTarget {
-  kind: 'door' | 'npc';
+  kind: 'door' | 'npc' | 'mailbox';
   id: string;
   label: string;
   col: number;
   row: number;
   buildingId?: TownBuildingId;
   npcId?: TownNpcDef['id'];
+  mailboxId?: string;
 }
 
 export const TOWN_BUILDINGS: TownBuildingDef[] = [
@@ -90,8 +97,8 @@ export const TOWN_BUILDINGS: TownBuildingDef[] = [
   },
   {
     id: 'post_office',
-    name: 'Oficina de Correo',
-    subtitle: 'Despacho manual',
+    name: 'Estación de Vigilancia',
+    subtitle: 'Control de buzones',
     col: 10,
     row: 10,
     width: 3,
@@ -267,8 +274,18 @@ function createTownMap(): TownTileKind[][] {
 
 export const TOWN_MAP: TownTileKind[][] = createTownMap();
 
+const MAILBOX_COORDS: ReadonlyArray<{ col: number; row: number }> = [
+  { col: 8, row: 7 },
+  { col: 12, row: 14 },
+  { col: 20, row: 8 },
+  { col: 13, row: 16 },
+];
+
 export function isTownTileWalkable(col: number, row: number): boolean {
   if (col < 0 || row < 0 || col >= TOWN_COLS || row >= TOWN_ROWS) {
+    return false;
+  }
+  if (MAILBOX_COORDS.some((m) => m.col === col && m.row === row)) {
     return false;
   }
   const tile = TOWN_MAP[row][col];
@@ -340,11 +357,105 @@ export function moveTownPlayer(
   }
 }
 
+export function buildNpcDialogue(
+  state: GameState,
+  npcId: TownNpcDef['id'],
+): NpcDialogueState {
+  if (npcId === 'pollito') {
+    const hasRaw = state.town.rawMushrooms > 0;
+    return {
+      npcId: 'pollito',
+      speaker: 'Pollito',
+      subtitle: 'Proveedor · Granja familiar',
+      spriteId: 'char_pollito',
+      text: hasRaw
+        ? `Ya llevas ${state.town.rawMushrooms} hongos en la mochila. Llévaselos a Carlitos antes que cojan olor a vaca.`
+        : 'Tengo hongos frescos recién sacados del potrero de las vacas. Son baratísimos, aunque no pidas milagros de calidad.',
+      options: hasRaw
+        ? [{ id: 'close', label: 'Seguir camino', action: 'close' }]
+        : [
+            { id: 'collect', label: 'Recoger 4 hongos (30% cal)', action: 'collect_pollito' },
+            { id: 'close', label: 'Luego paso', action: 'close' },
+          ],
+    };
+  }
+
+  if (npcId === 'carlitos') {
+    const hasRaw = state.town.rawMushrooms > 0;
+    const options: NpcDialogueState['options'] = [];
+    if (hasRaw) {
+      options.push({
+        id: 'register',
+        label: `Subir ${state.town.rawMushrooms} hongos a la web`,
+        action: 'register_carlitos',
+      });
+    }
+    options.push({ id: 'open_pc', label: 'Abrir PC (Árbol Web)', action: 'open_pc' });
+    options.push({ id: 'close', label: 'Hablar luego', action: 'close' });
+
+    return {
+      npcId: 'carlitos',
+      speaker: 'Carlitos',
+      subtitle: 'Dev peruano · Pijama Pony',
+      spriteId: 'char_carlitos',
+      text: hasRaw
+        ? '¡Habla causa! Qué buen lote trajiste. Sube esos pedidos a la tienda y repártelos por distintos buzones para no levantar sospecha.'
+        : '¡Asu mare! Con esta pijama de pony morada programo el doble de rápido. Entra a mi casa o abre la PC para mejorar la web.',
+      options,
+    };
+  }
+
+  const susp = state.town.suspicion;
+  const text =
+    susp >= 75
+      ? 'Oficial Vargas: "Tenemos reportes de envíos raros en los buzones del pueblo. Un paso en falso y decomisamos el lote."'
+      : susp >= 35
+        ? 'Oficial Vargas: "Andan usando demasiado el mismo buzón últimamente. Estamos vigilando las esquinas."'
+        : 'Oficial Vargas: "Todo tranquilo por el pueblo. Si ves paquetes raros en los buzones avísame."';
+
+  return {
+    npcId: 'police',
+    speaker: 'Oficial Vargas',
+    subtitle: `Sospecha actual: ${susp}%`,
+    spriteId: 'npc_police',
+    text,
+    options: [{ id: 'close', label: 'Todo bien, oficial', action: 'close' }],
+  };
+}
+
+export function applyDialogueOption(
+  state: GameState,
+  optionId: string,
+): { openCarlitosPc?: boolean } {
+  const dlg = state.activeDialogue;
+  if (!dlg) return {};
+  const opt = dlg.options.find((o) => o.id === optionId);
+  if (!opt) return {};
+
+  state.activeDialogue = null;
+
+  switch (opt.action) {
+    case 'collect_pollito':
+      collectFromPollito(state);
+      return {};
+    case 'register_carlitos':
+      registerOrderWithCarlitos(state);
+      return {};
+    case 'open_pc':
+      state.carlitosPcOpen = true;
+      state.statusMessage = 'PC de Carlitos abierta.';
+      return { openCarlitosPc: true };
+    case 'close':
+      return {};
+  }
+}
+
 export function getNearbyTownInteraction(state: GameState): TownInteractionTarget | null {
   const px = state.town.playerX;
   const py = state.town.playerY;
   const maxDoorDist = 1.35;
-  const maxNpcDist = 1.35;
+  const maxNpcDist = 1.65;
+  const maxMailboxDist = 1.6;
 
   let bestDoor: { target: TownInteractionTarget; dist: number } | null = null;
   for (const b of TOWN_BUILDINGS) {
@@ -357,7 +468,7 @@ export function getNearbyTownInteraction(state: GameState): TownInteractionTarge
           ? isRestaurantUnlocked(state)
             ? `Inaugurar ${b.name}`
             : `${b.name} (En obra)`
-          : `Entrar a ${b.name}`;
+          : `Entrar: ${b.name}`;
       bestDoor = {
         dist,
         target: {
@@ -378,20 +489,12 @@ export function getNearbyTownInteraction(state: GameState): TownInteractionTarge
     const cy = npc.row + 0.5;
     const dist = Math.hypot(px - cx, py - cy);
     if (dist <= maxNpcDist && (!bestNpc || dist < bestNpc.dist)) {
-      const label =
-        npc.id === 'pollito'
-          ? 'Recoger hongos (Pollito)'
-          : npc.id === 'carlitos'
-            ? state.town.rawMushrooms > 0
-              ? 'Registrar pedido con Carlitos'
-              : 'Hablar con Carlitos'
-            : `Hablar con ${npc.name}`;
       bestNpc = {
         dist,
         target: {
           kind: 'npc',
           id: `npc_${npc.id}`,
-          label,
+          label: `Hablar: ${npc.name}`,
           col: npc.col,
           row: npc.row,
           npcId: npc.id,
@@ -400,15 +503,45 @@ export function getNearbyTownInteraction(state: GameState): TownInteractionTarge
     }
   }
 
+  let bestMailbox: { target: TownInteractionTarget; dist: number } | null = null;
+  for (const mb of state.town.mailboxes) {
+    const cx = mb.col + 0.5;
+    const cy = mb.row + 0.5;
+    const dist = Math.hypot(px - cx, py - cy);
+    if (dist <= maxMailboxDist && (!bestMailbox || dist < bestMailbox.dist)) {
+      const label =
+        mb.lockedCycles > 0
+          ? `${mb.name} (Vigilado)`
+          : state.town.registeredOrders > 0
+            ? `Enviar en ${mb.name}`
+            : `${mb.name} (Calor ${mb.heat}%)`;
+      bestMailbox = {
+        dist,
+        target: {
+          kind: 'mailbox',
+          id: `mailbox_${mb.id}`,
+          label,
+          col: mb.col,
+          row: mb.row,
+          mailboxId: mb.id,
+        },
+      };
+    }
+  }
+
   if (bestDoor && bestNpc) {
-    // Doors always win when standing right on/adjacent to the doorway (e.g. carlitos_house door (17,7))
     if (bestDoor.dist <= bestNpc.dist + 0.25) {
       return bestDoor.target;
     }
     return bestNpc.target;
   }
 
-  return bestDoor?.target ?? bestNpc?.target ?? null;
+  const candidates = [bestDoor, bestNpc, bestMailbox].filter(
+    (c): c is { target: TownInteractionTarget; dist: number } => c !== null,
+  );
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.dist - b.dist);
+  return candidates[0].target;
 }
 
 export function interactInTown(state: GameState): {
@@ -444,26 +577,13 @@ export function interactInTown(state: GameState): {
   }
 
   if (target.kind === 'npc' && target.npcId) {
-    if (target.npcId === 'pollito') {
-      collectFromPollito(state);
-      return { handled: true };
-    }
+    state.activeDialogue = buildNpcDialogue(state, target.npcId);
+    return { handled: true };
+  }
 
-    if (target.npcId === 'carlitos') {
-      if (state.town.rawMushrooms > 0) {
-        registerOrderWithCarlitos(state);
-      } else {
-        state.statusMessage =
-          'Carlitos: "Entra a mi casa para usar la PC de la tienda web, o tráeme hongos frescos de Pollito."';
-      }
-      return { handled: true };
-    }
-
-    if (target.npcId === 'police') {
-      state.statusMessage =
-        'Oficial Vargas: "Todo en orden por el pueblo. Mantén rutas seguras y buena reputación."';
-      return { handled: true };
-    }
+  if (target.kind === 'mailbox' && target.mailboxId) {
+    dispatchFromMailbox(state, target.mailboxId);
+    return { handled: true };
   }
 
   return { handled: false };

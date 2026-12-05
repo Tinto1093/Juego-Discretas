@@ -25,6 +25,7 @@ import {
   computeNetworkQuality,
   deleteNode,
   dispatchAtPostOffice,
+  dispatchFromMailbox,
   isRestaurantUnlocked,
   placeEdge,
   placeNode,
@@ -44,6 +45,7 @@ import {
 import { createInitialGameState, type GameState } from '../../src/simulation/state';
 import {
   TOWN_MAP,
+  applyDialogueOption,
   getNearbyTownInteraction,
   interactInTown,
   isTownTileWalkable,
@@ -622,5 +624,76 @@ describe('Propagación de calidad, seguridad ante ciclos, DAG web y reputación'
     expect(state.reviews.length).toBeLessThanOrEqual(12);
     expect(sourceId).toBeTruthy();
     expect(dryerId).toBeTruthy();
+  });
+});
+
+describe('Buzones con sospecha y diálogos con NPCs', () => {
+  it('sube calor y sospecha al repetir el mismo buzón y lo bloquea, mientras rotar enfría los demás', () => {
+    const state = createInitialGameState();
+    expect(state.town.mailboxes.length).toBe(4);
+
+    // Rotar entre mb_norte y mb_plaza mantiene calor controlado y baja sospecha
+    collectFromPollito(state);
+    registerOrderWithCarlitos(state);
+    expect(dispatchFromMailbox(state, 'mb_norte').ok).toBe(true);
+    expect(state.town.mailboxes[0].heat).toBe(40);
+
+    collectFromPollito(state);
+    registerOrderWithCarlitos(state);
+    expect(dispatchFromMailbox(state, 'mb_plaza').ok).toBe(true);
+    expect(state.town.mailboxes[0].heat).toBe(25); // enfrió 15 al rotar
+    expect(state.town.suspicion).toBe(0);
+
+    // Repetir mb_este dos veces seguidas sube calor rápidamente y lo bloquea
+    collectFromPollito(state);
+    registerOrderWithCarlitos(state);
+    expect(dispatchFromMailbox(state, 'mb_este').ok).toBe(true);
+    expect(state.town.mailboxes[2].heat).toBe(40);
+
+    collectFromPollito(state);
+    registerOrderWithCarlitos(state);
+    expect(dispatchFromMailbox(state, 'mb_este').ok).toBe(true); // 40 + 40 + 20 = 100 -> bloqueado
+    expect(state.town.mailboxes[2].heat).toBe(100);
+    expect(state.town.mailboxes[2].lockedCycles).toBeGreaterThan(0);
+    expect(state.town.suspicion).toBeGreaterThan(0);
+
+    // Intentar usar mb_este bloqueado falla limpiamente
+    collectFromPollito(state);
+    registerOrderWithCarlitos(state);
+    const blocked = dispatchFromMailbox(state, 'mb_este');
+    expect(blocked.ok).toBe(false);
+    expect(blocked.reason).toContain('vigilado');
+  });
+
+  it('permite hablar con Pollito, Carlitos y Oficial Vargas abriendo state.activeDialogue', () => {
+    const state = createInitialGameState();
+
+    // Hablar con Carlitos en (19, 7)
+    state.town.playerX = 19.5;
+    state.town.playerY = 8.2;
+    expect(interactInTown(state).handled).toBe(true);
+    expect(state.activeDialogue?.npcId).toBe('carlitos');
+    expect(state.activeDialogue?.spriteId).toBe('char_carlitos');
+
+    // Elegir abrir PC desde diálogo
+    const pcRes = applyDialogueOption(state, 'open_pc');
+    expect(pcRes.openCarlitosPc).toBe(true);
+    expect(state.carlitosPcOpen).toBe(true);
+    expect(state.activeDialogue).toBeNull();
+    state.carlitosPcOpen = false;
+
+    // Hablar con Pollito en (7, 15) y recoger hongos desde su diálogo
+    state.town.playerX = 7.5;
+    state.town.playerY = 15.8;
+    expect(interactInTown(state).handled).toBe(true);
+    expect(state.activeDialogue?.npcId).toBe('pollito');
+    applyDialogueOption(state, 'collect');
+    expect(state.town.rawMushrooms).toBe(MANUAL_POLLITO_BATCH_QTY);
+
+    // Hablar con Oficial Vargas en (13, 8)
+    state.town.playerX = 13.5;
+    state.town.playerY = 8.8;
+    expect(interactInTown(state).handled).toBe(true);
+    expect(state.activeDialogue?.npcId).toBe('police');
   });
 });

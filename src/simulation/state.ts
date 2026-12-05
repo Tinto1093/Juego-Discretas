@@ -40,6 +40,30 @@ export interface CustomerReview {
   sourceLabel: string;
 }
 
+export interface NpcDialogueOption {
+  id: string;
+  label: string;
+  action: 'collect_pollito' | 'register_carlitos' | 'open_pc' | 'close';
+}
+
+export interface NpcDialogueState {
+  npcId: 'carlitos' | 'pollito' | 'police';
+  speaker: string;
+  subtitle: string;
+  spriteId: 'char_carlitos' | 'char_pollito' | 'npc_police';
+  text: string;
+  options: NpcDialogueOption[];
+}
+
+export interface MailboxState {
+  id: string;
+  name: string;
+  col: number;
+  row: number;
+  heat: number; // 0..100
+  lockedCycles: number;
+}
+
 export interface TownState {
   playerX: number; // tile units (float, e.g. 5.5)
   playerY: number;
@@ -51,6 +75,9 @@ export interface TownState {
   registeredOrders: number;
   registeredQuality: number;
   manualDispatches: number;
+  mailboxes: MailboxState[];
+  lastMailboxId: string | null;
+  suspicion: number; // 0..100
 }
 
 export interface InteriorState {
@@ -145,6 +172,8 @@ export interface GameState {
   unlockedWebNodes: string[];
   reviews: CustomerReview[];
   carlitosPcOpen: boolean;
+  graphModalOpen: boolean;
+  activeDialogue: NpcDialogueState | null;
   town: TownState;
   interior: InteriorState | null;
 }
@@ -204,6 +233,8 @@ export function createInitialGameState(): GameState {
     unlockedWebNodes: [],
     reviews: [],
     carlitosPcOpen: false,
+    graphModalOpen: false,
+    activeDialogue: null,
     town: {
       playerX: 5.5,
       playerY: 8.5,
@@ -215,6 +246,14 @@ export function createInitialGameState(): GameState {
       registeredOrders: 0,
       registeredQuality: 0,
       manualDispatches: 0,
+      mailboxes: [
+        { id: 'mb_norte', name: 'Buzón Norte', col: 8, row: 7, heat: 0, lockedCycles: 0 },
+        { id: 'mb_plaza', name: 'Buzón Central', col: 12, row: 14, heat: 0, lockedCycles: 0 },
+        { id: 'mb_este', name: 'Buzón Este', col: 20, row: 8, heat: 0, lockedCycles: 0 },
+        { id: 'mb_sur', name: 'Buzón Laguna', col: 13, row: 16, heat: 0, lockedCycles: 0 },
+      ],
+      lastMailboxId: null,
+      suspicion: 0,
     },
     interior: null,
   };

@@ -133,6 +133,14 @@ export const NODE_CAPACITY_UPGRADE_BASE_COST = 50;
 export const MANUAL_POLLITO_BATCH_QTY = 4;
 export const MANUAL_POST_BASE_REWARD = 18;
 
+export const MAILBOX_HEAT_PER_USE = 40;
+export const MAILBOX_REPEAT_PENALTY = 20;
+export const MAILBOX_OTHER_COOLDOWN_ON_ROTATE = 15;
+export const MAILBOX_CYCLE_COOLDOWN = 6;
+export const MAILBOX_LOCK_THRESHOLD = 100;
+export const MAILBOX_LOCK_CYCLES = 3;
+export const SUSPICION_FINE_AMOUNT = 35;
+
 export const MIN_REPUTATION = 1.0;
 export const MAX_REPUTATION = 5.0;
 export const INITIAL_REPUTATION = 2.0;

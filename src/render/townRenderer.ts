@@ -100,7 +100,7 @@ export class TownRenderer {
       }
     }
 
-    // 2. Buildings
+    // 2. Buildings (sin letreros permanentes para mantener mapa limpio)
     const restaurantOpen = isRestaurantUnlocked(state);
     for (const b of TOWN_BUILDINGS) {
       const bx = b.col * ts;
@@ -117,44 +117,27 @@ export class TownRenderer {
       } else {
         sprites.drawSprite(ctx, b.spriteId, bx, by, bw, bh);
       }
-
-      // Building nameplate
-      const labelY = by - 10;
-      const subtitle =
-        b.id === 'restaurant'
-          ? restaurantOpen
-            ? '¡Inaugurado!'
-            : 'En obra · 4.0★'
-          : b.name;
-      const pillText = b.id === 'restaurant' ? `${b.name} (${subtitle})` : b.name;
-      this.drawPillLabel(
-        ctx,
-        bx + bw / 2,
-        labelY,
-        pillText,
-        b.id === 'restaurant' && !restaurantOpen ? '#78350F' : '#1E293B',
-        '#F8FAFC',
-      );
     }
 
-    // 3. NPCs
+    // 2b. Mailboxes con barra recta simple de calor
+    for (const mb of state.town.mailboxes) {
+      this.drawMailbox(ctx, mb.col * ts, mb.row * ts, ts, mb.heat, mb.lockedCycles > 0);
+    }
+
+    // 3. NPCs (sin carteles permanentes)
     for (const npc of TOWN_NPCS) {
       const nx = npc.col * ts;
       const ny = npc.row * ts;
       const bobFrame = Math.floor(elapsedSec * 2 + npc.col) % 2;
 
       ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-      ctx.beginPath();
-      ctx.ellipse(nx + ts / 2, ny + ts - 6, ts * 0.28, ts * 0.11, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(nx + 12, ny + ts - 10, ts - 24, 5);
 
       sprites.drawSprite(ctx, npc.spriteId, nx + 4, ny + 2, ts - 8, ts - 8, {
         frame: bobFrame,
       });
 
-      this.drawPillLabel(ctx, nx + ts / 2, ny - 6, npc.name, '#0F172A', '#E2E8F0', 10);
-
-      // Contextual helper dot for manual loop
+      // Punto contextual discreto
       if (npc.id === 'pollito' && state.town.rawMushrooms === 0) {
         this.drawAlertDot(ctx, nx + ts - 10, ny + 6, '#10B981');
       } else if (npc.id === 'carlitos' && state.town.rawMushrooms > 0) {
@@ -167,10 +150,8 @@ export class TownRenderer {
     const py = state.town.playerY * ts;
     const playerSize = ts - 6;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
-    ctx.beginPath();
-    ctx.ellipse(px, py + playerSize * 0.34, ts * 0.28, ts * 0.12, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(px - playerSize * 0.28, py + playerSize * 0.28, playerSize * 0.56, 5);
 
     sprites.drawSprite(
       ctx,
@@ -236,6 +217,59 @@ export class TownRenderer {
     ctx.fillRect(x + ts - 13, y + 10, 6, 4);
   }
 
+  private drawMailbox(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    ts: number,
+    heat: number,
+    locked: boolean,
+  ): void {
+    const cx = x + ts / 2;
+    const bodyColor = locked || heat >= 80 ? '#DC2626' : heat >= 45 ? '#D97706' : '#2563EB';
+    const topColor = locked || heat >= 80 ? '#991B1B' : heat >= 45 ? '#B45309' : '#1D4ED8';
+
+    // Sombra y poste
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.fillRect(cx - 8, y + ts - 10, 16, 4);
+    ctx.fillStyle = '#57321A';
+    ctx.fillRect(cx - 3, y + 26, 6, ts - 34);
+
+    // Caja postal recta
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(cx - 10, y + 12, 20, 16);
+    ctx.fillStyle = topColor;
+    ctx.fillRect(cx - 11, y + 10, 22, 4);
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cx - 10, y + 12, 20, 16);
+
+    // Ranura blanca
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(cx - 6, y + 17, 12, 3);
+
+    // Barra simple de calor encima (sin texto)
+    const barW = 34;
+    const barH = 5;
+    const bx = Math.round(cx - barW / 2);
+    const by = y + 2;
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(bx, by, barW, barH);
+    const fillW = Math.round(((barW - 2) * Math.min(100, Math.max(0, heat))) / 100);
+    if (fillW > 0) {
+      ctx.fillStyle = locked || heat >= 80 ? '#EF4444' : heat >= 45 ? '#F59E0B' : '#10B981';
+      ctx.fillRect(bx + 1, by + 1, fillW, barH - 2);
+    }
+
+    if (locked) {
+      ctx.fillStyle = '#DC2626';
+      ctx.fillRect(cx + 9, y + 7, 7, 7);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(cx + 12, y + 8, 1, 3);
+      ctx.fillRect(cx + 12, y + 12, 1, 1);
+    }
+  }
+
   private drawAlertDot(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -243,47 +277,9 @@ export class TownRenderer {
     color: string,
   ): void {
     ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(x - 5, y - 5, 10, 10);
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(x, y, 4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  private drawPillLabel(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    text: string,
-    bg: string,
-    fg: string,
-    fontSize = 11,
-  ): void {
-    ctx.save();
-    ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
-    const metrics = ctx.measureText(text);
-    const padX = 8;
-    const w = Math.ceil(metrics.width) + padX * 2;
-    const h = fontSize + 8;
-    const rx = Math.round(cx - w / 2);
-    const ry = Math.round(cy - h / 2);
-
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    drawRoundedRectPath(ctx, rx, ry, w, h, 6);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = fg;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, cy + 0.5);
-    ctx.restore();
+    ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
   }
 
   private drawInteractionPrompt(
@@ -299,24 +295,20 @@ export class TownRenderer {
     const gap = 7;
     const padX = 8;
     const totalW = padX * 2 + keyW + gap + textW;
-    const h = 26;
+    const h = 24;
     const x = Math.round(cx - totalW / 2);
     const y = Math.round(cy - h);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-    ctx.beginPath();
-    drawRoundedRectPath(ctx, x, y, totalW, h, 8);
-    ctx.fill();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+    ctx.fillRect(x, y, totalW, h);
 
     ctx.strokeStyle = '#10B981';
     ctx.lineWidth = 1.5;
-    ctx.stroke();
+    ctx.strokeRect(x, y, totalW, h);
 
-    // [E] badge
+    // [E] badge recto
     ctx.fillStyle = '#10B981';
-    ctx.beginPath();
-    drawRoundedRectPath(ctx, x + padX, y + 4, keyW, h - 8, 4);
-    ctx.fill();
+    ctx.fillRect(x + padX, y + 4, keyW, h - 8);
 
     ctx.fillStyle = '#052E16';
     ctx.textAlign = 'center';
@@ -328,20 +320,5 @@ export class TownRenderer {
     ctx.textAlign = 'left';
     ctx.fillText(label, x + padX + keyW + gap, y + h / 2 + 0.5);
     ctx.restore();
-  }
-}
-
-function drawRoundedRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  if (typeof ctx.roundRect === 'function') {
-    ctx.roundRect(x, y, w, h, r);
-  } else {
-    ctx.rect(x, y, w, h);
   }
 }

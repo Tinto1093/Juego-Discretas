@@ -24,6 +24,7 @@ import {
 import { getCell, tileCenterPx } from './simulation/map';
 import { createInitialGameState, type ToolMode } from './simulation/state';
 import {
+  applyDialogueOption,
   getNearbyTownInteraction,
   interactInTown,
   moveTownPlayer,
@@ -94,8 +95,12 @@ function switchView(target: 'town' | 'network'): void {
   syncUi();
 }
 
+function isUiOverlayOpen(): boolean {
+  return state.carlitosPcOpen || state.graphModalOpen || state.activeDialogue !== null;
+}
+
 function triggerPrimaryInteract(): void {
-  if (state.carlitosPcOpen) return;
+  if (isUiOverlayOpen()) return;
 
   if (state.viewMode === 'town') {
     const res = interactInTown(state);
@@ -124,11 +129,11 @@ function triggerPrimaryInteract(): void {
 
 hud = new HudController(hudRoot, {
   onSwitchView: (view) => {
-    if (state.carlitosPcOpen) return;
+    if (isUiOverlayOpen()) return;
     switchView(view);
   },
   onContextualEnterExit: () => {
-    if (state.carlitosPcOpen) return;
+    if (isUiOverlayOpen()) return;
     if (state.viewMode === 'interior') {
       exitInterior(state);
       syncUi();
@@ -145,8 +150,9 @@ hud = new HudController(hudRoot, {
     state.speedMultiplier = state.speedMultiplier === 1 ? 2 : 1;
     syncUi();
   },
-  onToggleAltLock: () => {
-    state.altLocked = !state.altLocked;
+  onToggleGraphModal: () => {
+    if (state.carlitosPcOpen || state.activeDialogue) return;
+    state.graphModalOpen = !state.graphModalOpen;
     syncUi();
   },
   onFitView: () => fitCamera(),
@@ -160,8 +166,17 @@ hud = new HudController(hudRoot, {
   },
 });
 
-modals = new ModalController(hudRoot, {
-  onStateChanged: () => hud.update(state),
+modals = new ModalController(hudRoot, sprites, {
+  onStateChanged: () => syncUi(),
+  onShowAltInNetwork: () => {
+    state.graphModalOpen = false;
+    state.altLocked = true;
+    if (state.viewMode !== 'network') {
+      switchView('network');
+    } else {
+      syncUi();
+    }
+  },
 });
 
 function setTool(tool: ToolMode): void {
@@ -218,7 +233,7 @@ function updateHoverFromMouse(clientX: number, clientY: number): void {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('mousedown', (e) => {
-  if (state.carlitosPcOpen || state.viewMode !== 'network') return;
+  if (isUiOverlayOpen() || state.viewMode !== 'network') return;
 
   updateHoverFromMouse(e.clientX, e.clientY);
 
@@ -281,7 +296,7 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 canvas.addEventListener('dblclick', (e) => {
-  if (state.carlitosPcOpen || state.viewMode !== 'network') return;
+  if (isUiOverlayOpen() || state.viewMode !== 'network') return;
   updateHoverFromMouse(e.clientX, e.clientY);
   if (hover.nodeId) {
     const node = getNodeById(state, hover.nodeId);
@@ -315,7 +330,7 @@ window.addEventListener('mouseup', (e) => {
     panDownNodeId = null;
     updateCanvasCursor();
 
-    if (shouldSelect && state.viewMode === 'network' && !state.carlitosPcOpen) {
+    if (shouldSelect && state.viewMode === 'network' && !isUiOverlayOpen()) {
       state.selectedNodeId = targetNodeId;
       syncUi();
     }
@@ -325,7 +340,7 @@ window.addEventListener('mouseup', (e) => {
 canvas.addEventListener(
   'wheel',
   (e) => {
-    if (state.carlitosPcOpen || state.viewMode !== 'network') return;
+    if (isUiOverlayOpen() || state.viewMode !== 'network') return;
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -371,7 +386,7 @@ window.addEventListener('keydown', (e) => {
 
   if (e.key === 'Tab') {
     e.preventDefault();
-    if (!state.carlitosPcOpen && !e.repeat) {
+    if (!isUiOverlayOpen() && !e.repeat) {
       const nextView = state.viewMode === 'network' ? 'town' : 'network';
       switchView(nextView);
     }
@@ -379,8 +394,18 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') {
+    if (state.activeDialogue) {
+      state.activeDialogue = null;
+      syncUi();
+      return;
+    }
     if (state.carlitosPcOpen) {
       state.carlitosPcOpen = false;
+      syncUi();
+      return;
+    }
+    if (state.graphModalOpen) {
+      state.graphModalOpen = false;
       syncUi();
       return;
     }
@@ -396,7 +421,32 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (state.activeDialogue && !e.repeat) {
+    const dlg = state.activeDialogue;
+    let optIdx = -1;
+    if (e.key === '1') optIdx = 0;
+    else if (e.key === '2') optIdx = 1;
+    else if (e.key === '3') optIdx = 2;
+    else if (e.key === 'Enter' || e.key === 'e' || e.key === 'E') optIdx = 0;
+
+    if (optIdx >= 0 && dlg.options[optIdx]) {
+      applyDialogueOption(state, dlg.options[optIdx].id);
+      syncUi();
+    }
+    return;
+  }
+
   if (state.carlitosPcOpen) {
+    return;
+  }
+
+  if ((e.key === 'g' || e.key === 'G') && !e.repeat) {
+    state.graphModalOpen = !state.graphModalOpen;
+    syncUi();
+    return;
+  }
+
+  if (state.graphModalOpen) {
     return;
   }
 
@@ -516,7 +566,7 @@ function frame(now: number): void {
     elapsedSec += dt;
   }
 
-  if (!state.carlitosPcOpen) {
+  if (!isUiOverlayOpen()) {
     if (state.viewMode === 'town') {
       const { dx, dy } = getMovementVector();
       moveTownPlayer(state, dx, dy, dt);

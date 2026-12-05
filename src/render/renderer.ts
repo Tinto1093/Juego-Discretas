@@ -1,4 +1,4 @@
-import { TERRAIN_WEIGHTS, type EdgeId, type NodeId } from '../core/graph';
+import { type EdgeId, type NodeId } from '../core/graph';
 import { NODE_SPECS } from '../simulation/constants';
 import { canPlaceEdge, canPlaceNode, getNodeById } from '../simulation/engine';
 import { computeEdgeMetrics, tileCenterPx } from '../simulation/map';
@@ -186,24 +186,6 @@ export class GameRenderer {
     ctx.strokeRect(19 * ts, 2 * ts, 4 * ts, 11 * ts);
     ctx.restore();
 
-    // Etiquetas tipográficas de biomas y pesos
-    ctx.save();
-    ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-
-    ctx.fillStyle = '#3B6644';
-    ctx.fillText('BOSQUE · FUENTE (s)', 3 * ts, 1.55 * ts);
-
-    ctx.fillStyle = '#8F3F3D';
-    ctx.fillText('MERCADO · SUMIDERO (t)', 21 * ts, 1.55 * ts);
-
-    ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillStyle = '#6A655C';
-    ctx.fillText(`Pradera w=${TERRAIN_WEIGHTS.meadow}`, 12 * ts, 1.45 * ts);
-    ctx.fillText(`Pantano w=${TERRAIN_WEIGHTS.swamp}`, 10 * ts, 4.5 * ts);
-    ctx.fillText(`Pantano w=${TERRAIN_WEIGHTS.swamp}`, 14 * ts, 9.8 * ts);
-    ctx.restore();
-
     // Borde exterior
     ctx.strokeStyle = '#CFC7B8';
     ctx.lineWidth = 2;
@@ -346,7 +328,7 @@ export class GameRenderer {
         const check = canPlaceEdge(state, fromNode.id, targetNode.id, 'trail');
         valid = check.ok;
         if (check.ok) {
-          pillText = `w=${check.weight} · cap 10 · costo ${check.cost}`;
+          pillText = `$${check.cost}`;
         } else {
           pillText = check.reason ?? 'Inválido';
         }
@@ -357,7 +339,7 @@ export class GameRenderer {
           hover.cell,
           'trail',
         );
-        pillText = `w≈${m.weight} · costo≈${m.buildCost}`;
+        pillText = `~$${m.buildCost}`;
       }
 
       ctx.save();
@@ -475,10 +457,8 @@ export class GameRenderer {
       const size = r * 1.75;
       const x = center.x - size * 0.5;
       const y = center.y - size * 0.5;
-      ctx.beginPath();
-      ctx.roundRect(x, y, size, size, 5);
-      ctx.fill();
-      ctx.stroke();
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeRect(x, y, size, size);
 
       if (!sprites) {
         ctx.fillStyle = spec.accentColor;
@@ -519,20 +499,18 @@ export class GameRenderer {
       );
     }
 
-    // Indicador compacto de mejoras interiores del nodo
+    // Indicador compacto recto de mejoras interiores del nodo
     if (node.qualityLevel > 0 || node.capacityLevel > 0) {
       const lvlText =
         node.kind === 'market'
-          ? `C${node.qualityLevel}`
-          : `C${node.qualityLevel}·K${node.capacityLevel}`;
+          ? `Nv.${node.qualityLevel}`
+          : `Nv.${node.qualityLevel}/${node.capacityLevel}`;
       ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
       const bw = ctx.measureText(lvlText).width + 8;
       const bx = center.x - bw * 0.5;
       const by = center.y - r - 18;
       ctx.fillStyle = '#0F172A';
-      ctx.beginPath();
-      ctx.roundRect(bx, by, bw, 14, 4);
-      ctx.fill();
+      ctx.fillRect(bx, by, bw, 14);
       ctx.fillStyle = '#F8FAFC';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';

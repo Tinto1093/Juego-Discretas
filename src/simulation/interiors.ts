@@ -11,13 +11,11 @@ import {
   POLLITO_BASE_QUALITY,
 } from './constants';
 import {
-  collectFromPollito,
-  dispatchAtPostOffice,
   getNodeById,
-  registerOrderWithCarlitos,
   upgradeNodeInInterior,
 } from './engine';
 import type { Direction, GameState, InteriorKind } from './state';
+import { buildNpcDialogue } from './town';
 
 export type InteriorStationAction =
   | 'collect_pollito'
@@ -169,23 +167,19 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
     case 'post_office':
       return {
         kind,
-        title: 'Oficina de Correo',
-        subtitle: 'Despacho manual de pedidos registrados',
+        title: 'Estación de Vigilancia',
+        subtitle: `Sospecha en buzones: ${state.town.suspicion}%`,
         floorColor: '#E5DDD0',
-        wallColor: '#7F1D1D',
+        wallColor: '#1E3A5F',
         stations: [
           {
             id: 'post_counter',
-            label:
-              state.town.registeredOrders > 0
-                ? `Despachar ${state.town.registeredOrders} pedidos`
-                : 'Mostrador de Correo',
-            sublabel: 'Envío manual sin cadena logística',
+            label: 'Oficial Vargas',
+            sublabel: 'Los envíos ahora van por buzones',
             col: 4,
             row: 2,
             action: 'dispatch_post',
-            accentColor: '#B91C1C',
-            spriteId: 'item_mushroom_packed',
+            accentColor: '#1E3A5F',
           },
         ],
       };
@@ -444,7 +438,7 @@ export function interactInInterior(state: GameState): {
 
   switch (station.action) {
     case 'collect_pollito':
-      collectFromPollito(state);
+      state.activeDialogue = buildNpcDialogue(state, 'pollito');
       return { handled: true };
 
     case 'inspect_mushrooms':
@@ -455,16 +449,16 @@ export function interactInInterior(state: GameState): {
       return { handled: true };
 
     case 'register_carlitos':
-      registerOrderWithCarlitos(state);
+      state.activeDialogue = buildNpcDialogue(state, 'carlitos');
       return { handled: true };
 
     case 'open_carlitos_pc':
       state.carlitosPcOpen = true;
-      state.statusMessage = 'PC de Carlitos abierta: desbloquea mejoras del árbol web (DAG) y revisa reseñas.';
+      state.statusMessage = 'PC de Carlitos abierta.';
       return { handled: true, openCarlitosPc: true };
 
     case 'dispatch_post':
-      dispatchAtPostOffice(state);
+      state.activeDialogue = buildNpcDialogue(state, 'police');
       return { handled: true };
 
     case 'inspect_desk':

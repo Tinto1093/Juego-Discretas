@@ -1,8 +1,13 @@
+import { validateDag } from '../core/graph';
+import type { SpriteRegistry } from '../render/spriteRegistry';
+import { MILESTONES } from '../simulation/constants';
 import {
+  getNodeById,
   registerOrderWithCarlitos,
   unlockWebUpgrade,
 } from '../simulation/engine';
 import type { CustomerReview, GameState } from '../simulation/state';
+import { applyDialogueOption } from '../simulation/town';
 import {
   WEB_BRANCH_META,
   WEB_DAG_NODES,
@@ -15,6 +20,7 @@ import {
 
 export interface ModalCallbacks {
   onStateChanged: () => void;
+  onShowAltInNetwork: () => void;
 }
 
 const BRANCH_ORDER: WebBranchId[] = ['tienda_ux', 'opsec_cripto', 'logistica_grafos'];
@@ -49,33 +55,63 @@ function renderStars(stars: number): string {
 }
 
 export class ModalController {
-  private readonly backdrop: HTMLElement;
-  private readonly dialog: HTMLElement;
+  private readonly sprites: SpriteRegistry;
   private readonly callbacks: ModalCallbacks;
-  private lastSignature = '';
-  private currentState: GameState | null = null;
+
+  private readonly pcBackdrop: HTMLElement;
+  private readonly pcDialog: HTMLElement;
   private svgLayer: SVGSVGElement | null = null;
   private dagGridEl: HTMLElement | null = null;
+  private lastPcSig = '';
 
-  constructor(root: HTMLElement, callbacks: ModalCallbacks) {
+  private readonly graphBackdrop: HTMLElement;
+  private readonly graphDialog: HTMLElement;
+  private lastGraphSig = '';
+
+  private readonly dialogueBox: HTMLElement;
+  private lastDialogueSig = '';
+
+  private currentState: GameState | null = null;
+
+  constructor(root: HTMLElement, sprites: SpriteRegistry, callbacks: ModalCallbacks) {
+    this.sprites = sprites;
     this.callbacks = callbacks;
 
-    this.backdrop = document.createElement('div');
-    this.backdrop.className = 'modal-backdrop';
-    this.backdrop.addEventListener('click', (e) => {
-      if (e.target === this.backdrop && this.currentState) {
-        this.close(this.currentState);
+    // 1. Modal PC de Carlitos
+    this.pcBackdrop = document.createElement('div');
+    this.pcBackdrop.className = 'modal-backdrop';
+    this.pcBackdrop.addEventListener('click', (e) => {
+      if (e.target === this.pcBackdrop && this.currentState) {
+        this.closeCarlitosPc(this.currentState);
       }
     });
 
-    this.dialog = document.createElement('div');
-    this.dialog.className = 'pc-modal';
-    this.dialog.setAttribute('role', 'dialog');
-    this.dialog.setAttribute('aria-modal', 'true');
-    this.dialog.setAttribute('aria-label', 'PC de Carlitos · Plataforma Web');
+    this.pcDialog = document.createElement('div');
+    this.pcDialog.className = 'pc-modal';
+    this.pcDialog.setAttribute('role', 'dialog');
+    this.pcDialog.setAttribute('aria-modal', 'true');
+    this.pcBackdrop.appendChild(this.pcDialog);
 
-    this.backdrop.appendChild(this.dialog);
-    root.appendChild(this.backdrop);
+    // 2. Modal dedicado de Matemáticas Discretas (Grafos [G])
+    this.graphBackdrop = document.createElement('div');
+    this.graphBackdrop.className = 'modal-backdrop';
+    this.graphBackdrop.addEventListener('click', (e) => {
+      if (e.target === this.graphBackdrop && this.currentState) {
+        this.closeGraphModal(this.currentState);
+      }
+    });
+
+    this.graphDialog = document.createElement('div');
+    this.graphDialog.className = 'graph-modal';
+    this.graphDialog.setAttribute('role', 'dialog');
+    this.graphDialog.setAttribute('aria-modal', 'true');
+    this.graphBackdrop.appendChild(this.graphDialog);
+
+    // 3. Caja de diálogo con NPCs
+    this.dialogueBox = document.createElement('div');
+    this.dialogueBox.className = 'npc-dialogue';
+
+    root.append(this.pcBackdrop, this.graphBackdrop, this.dialogueBox);
 
     window.addEventListener('resize', () => {
       if (this.currentState?.carlitosPcOpen) {
@@ -84,19 +120,38 @@ export class ModalController {
     });
   }
 
-  close(state: GameState): void {
+  closeCarlitosPc(state: GameState): void {
     if (!state.carlitosPcOpen) return;
     state.carlitosPcOpen = false;
     this.update(state);
     this.callbacks.onStateChanged();
   }
 
+  closeGraphModal(state: GameState): void {
+    if (!state.graphModalOpen) return;
+    state.graphModalOpen = false;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
+  closeDialogue(state: GameState): void {
+    if (!state.activeDialogue) return;
+    state.activeDialogue = null;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
   update(state: GameState): void {
     this.currentState = state;
-    this.backdrop.classList.toggle('visible', state.carlitosPcOpen);
+    this.updateCarlitosPc(state);
+    this.updateGraphModal(state);
+    this.updateDialogue(state);
+  }
 
+  private updateCarlitosPc(state: GameState): void {
+    this.pcBackdrop.classList.toggle('visible', state.carlitosPcOpen);
     if (!state.carlitosPcOpen) {
-      this.lastSignature = 'closed';
+      this.lastPcSig = 'closed';
       return;
     }
 
@@ -112,18 +167,259 @@ export class ModalController {
       state.reviews[0]?.id ?? '',
     ].join('|');
 
-    if (sig === this.lastSignature) {
-      return;
-    }
-    this.lastSignature = sig;
-    this.renderContent(state);
+    if (sig === this.lastPcSig) return;
+    this.lastPcSig = sig;
+    this.renderCarlitosPc(state);
   }
 
-  private renderContent(state: GameState): void {
-    this.dialog.innerHTML = '';
+  private updateGraphModal(state: GameState): void {
+    this.graphBackdrop.classList.toggle('visible', state.graphModalOpen);
+    if (!state.graphModalOpen) {
+      this.lastGraphSig = 'closed';
+      return;
+    }
+
+    const { analysis } = state;
+    const sig = [
+      'open',
+      state.nodes.length,
+      state.edges.length,
+      analysis.maxFlow,
+      analysis.shortestPathDistance,
+      analysis.infraEfficiencyPct ?? 'null',
+      state.unlockedWebNodes.join(','),
+      state.altLocked,
+    ].join('|');
+
+    if (sig === this.lastGraphSig) return;
+    this.lastGraphSig = sig;
+    this.renderGraphModal(state);
+  }
+
+  private updateDialogue(state: GameState): void {
+    const dlg = state.activeDialogue;
+    this.dialogueBox.classList.toggle('visible', dlg !== null);
+    if (!dlg) {
+      this.lastDialogueSig = 'closed';
+      return;
+    }
+
+    const sig = [
+      dlg.npcId,
+      dlg.text,
+      dlg.options.map((o) => `${o.id}:${o.label}`).join(','),
+    ].join('|');
+
+    if (sig === this.lastDialogueSig) return;
+    this.lastDialogueSig = sig;
+    this.renderDialogue(state);
+  }
+
+  private renderDialogue(state: GameState): void {
+    const dlg = state.activeDialogue;
+    if (!dlg) return;
+
+    this.dialogueBox.innerHTML = '';
+
+    const portraitWrap = document.createElement('div');
+    portraitWrap.className = 'npc-portrait-wrap';
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = false;
+      this.sprites.drawSprite(ctx, dlg.spriteId, 4, 4, 56, 56);
+    }
+    portraitWrap.appendChild(canvas);
+
+    const content = document.createElement('div');
+    content.className = 'npc-dialogue-content';
+
+    const header = document.createElement('div');
+    header.className = 'npc-dialogue-header';
+    header.innerHTML = `
+      <div>
+        <strong>${dlg.speaker}</strong>
+        <span class="npc-dialogue-sub">${dlg.subtitle}</span>
+      </div>
+    `;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'btn';
+    closeBtn.textContent = 'Cerrar [Esc]';
+    closeBtn.onclick = () => this.closeDialogue(state);
+    header.appendChild(closeBtn);
+
+    const textEl = document.createElement('p');
+    textEl.className = 'npc-dialogue-text';
+    textEl.textContent = dlg.text;
+
+    const actions = document.createElement('div');
+    actions.className = 'npc-dialogue-actions';
+    dlg.options.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.className = `btn${idx === 0 && opt.action !== 'close' ? ' pc-upload-btn' : ''}`;
+      const keyLabel = opt.action === 'close' ? 'Esc' : String(idx + 1);
+      btn.textContent = `[${keyLabel}] ${opt.label}`;
+      btn.onclick = () => {
+        applyDialogueOption(state, opt.id);
+        this.update(state);
+        this.callbacks.onStateChanged();
+      };
+      actions.appendChild(btn);
+    });
+
+    content.append(header, textEl, actions);
+    this.dialogueBox.append(portraitWrap, content);
+  }
+
+  private renderGraphModal(state: GameState): void {
+    this.graphDialog.innerHTML = '';
+    const { analysis } = state;
+    const milestone = MILESTONES[state.milestoneIndex];
+    const webEffects = computeWebEffects(state.unlockedWebNodes);
+    const effectiveDemand = milestone.demand + webEffects.demandBonus;
+    const dagCheck = validateDag(WEB_DAG_NODES);
+
+    const header = document.createElement('div');
+    header.className = 'pc-modal-header';
+    header.innerHTML = `
+      <div>
+        <h2 style="margin:0;font-size:15px;">Panel de Matemáticas Discretas · Teoría de Grafos</h2>
+        <p class="pc-subtitle">Análisis en tiempo real de flujo, ruta mínima, árbol de expansión y DAG web.</p>
+      </div>
+    `;
+    const headerActions = document.createElement('div');
+    headerActions.className = 'hud-controls';
+
+    const showAltBtn = document.createElement('button');
+    showAltBtn.className = 'btn alt-active';
+    showAltBtn.textContent = 'Ver capa Alt en Red';
+    showAltBtn.onclick = () => this.callbacks.onShowAltInNetwork();
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'btn';
+    closeBtn.textContent = 'Cerrar [Esc]';
+    closeBtn.onclick = () => this.closeGraphModal(state);
+
+    headerActions.append(showAltBtn, closeBtn);
+    header.appendChild(headerActions);
+    this.graphDialog.appendChild(header);
+
+    const body = document.createElement('div');
+    body.className = 'graph-modal-body';
+
+    // Tarjetas de resumen matemático con barras simples
+    const flowPct = effectiveDemand > 0 ? Math.min(100, Math.round((analysis.maxFlow / effectiveDemand) * 100)) : 0;
+    const mstPct = analysis.infraEfficiencyPct ?? 0;
+
+    const cards = document.createElement('div');
+    cards.className = 'graph-cards-grid';
+
+    const routeLabels = analysis.shortestPathNodeIds
+      .map((id) => getNodeById(state, id)?.label ?? id)
+      .join(' → ');
+
+    cards.innerHTML = `
+      <div class="graph-stat-card">
+        <div class="graph-stat-head">
+          <span>Flujo Máximo (Edmonds-Karp)</span>
+          <strong>|f*| = ${Math.floor(analysis.maxFlow)} / ${effectiveDemand}</strong>
+        </div>
+        <div class="graph-bar-track"><div class="graph-bar-fill ok" style="width:${flowPct}%"></div></div>
+        <div class="graph-stat-meta">Corte mínimo (S*, T*): |S*|=${analysis.minCutS.size}, |T*|=${analysis.minCutT.size} · Aristas en corte: ${analysis.minCutEdgeIds.size}</div>
+      </div>
+
+      <div class="graph-stat-card">
+        <div class="graph-stat-head">
+          <span>Ruta Mínima (Dijkstra)</span>
+          <strong>δ(s,t) = ${analysis.connected ? analysis.shortestPathDistance.toFixed(1) : '∞'}</strong>
+        </div>
+        <div class="graph-route-chain">${analysis.connected ? routeLabels : 'Sin ruta dirigida completa s → t'}</div>
+        <div class="graph-stat-meta">Margen/u: ${analysis.connected ? `$${analysis.marginPerUnit.toFixed(1)}` : '—'} · Calidad red: ${analysis.connected ? `${analysis.productQuality}%` : '—'}</div>
+      </div>
+
+      <div class="graph-stat-card">
+        <div class="graph-stat-head">
+          <span>Infraestructura (Kruskal MST)</span>
+          <strong>${analysis.infraEfficiencyPct !== null ? `${analysis.infraEfficiencyPct}%` : '—'}</strong>
+        </div>
+        <div class="graph-bar-track"><div class="graph-bar-fill blue" style="width:${mstPct}%"></div></div>
+        <div class="graph-stat-meta">Peso construido: ${analysis.totalBuiltWeight.toFixed(1)} · MST teórico: ${analysis.theoreticalMstWeight.toFixed(1)}</div>
+      </div>
+
+      <div class="graph-stat-card">
+        <div class="graph-stat-head">
+          <span>Árbol Web (DAG · Kahn)</span>
+          <strong>${state.unlockedWebNodes.length} / ${WEB_DAG_NODES.length}</strong>
+        </div>
+        <div class="graph-bar-track"><div class="graph-bar-fill violet" style="width:${Math.round((state.unlockedWebNodes.length / WEB_DAG_NODES.length) * 100)}%"></div></div>
+        <div class="graph-stat-meta">Orden topológico: ${dagCheck.isDag ? 'Acíclico válido' : 'Error'} · ${dagCheck.topoOrder.length} nodos</div>
+      </div>
+    `;
+    body.appendChild(cards);
+
+    // Tabla de aristas del grafo
+    const tableTitle = document.createElement('div');
+    tableTitle.className = 'pc-section-title';
+    tableTitle.style.marginTop = '14px';
+    tableTitle.textContent = `Aristas dirigidas de la red (${state.edges.length})`;
+    body.appendChild(tableTitle);
+
+    if (state.edges.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'pc-reviews-empty';
+      empty.textContent = 'No hay aristas trazadas todavía. Cambia a la vista Red [Tab] para construir nodos y rutas.';
+      body.appendChild(empty);
+    } else {
+      const table = document.createElement('table');
+      table.className = 'graph-table';
+      table.innerHTML = `
+        <thead>
+          <tr>
+            <th>Tramo</th>
+            <th>Peso w(e)</th>
+            <th>Flujo f(e) / Cap c(e)</th>
+            <th>Estado</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      `;
+      const tbody = table.querySelector('tbody')!;
+      for (const edge of state.edges) {
+        const fromLabel = getNodeById(state, edge.from)?.label ?? edge.from;
+        const toLabel = getNodeById(state, edge.to)?.label ?? edge.to;
+        const flow = analysis.edgeFlows.get(edge.id) ?? 0;
+        const isCut = analysis.minCutEdgeIds.has(edge.id);
+        const isDijkstra = analysis.shortestPathEdgeIds.has(edge.id);
+        const isSat = analysis.saturatedEdgeIds.has(edge.id);
+
+        const badges: string[] = [];
+        if (isCut) badges.push('<span class="g-badge cut">CORTE (S*,T*)</span>');
+        else if (isSat) badges.push('<span class="g-badge sat">Saturada</span>');
+        if (isDijkstra) badges.push('<span class="g-badge dij">δ(s,t)</span>');
+        if (badges.length === 0) badges.push('<span class="g-badge ok">OK</span>');
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><strong>${fromLabel} → ${toLabel}</strong></td>
+          <td>${edge.weight.toFixed(1)}</td>
+          <td>${flow} / ${edge.capacity}</td>
+          <td>${badges.join(' ')}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+      body.appendChild(table);
+    }
+
+    this.graphDialog.appendChild(body);
+  }
+
+  private renderCarlitosPc(state: GameState): void {
+    this.pcDialog.innerHTML = '';
     const effects = computeWebEffects(state.unlockedWebNodes);
 
-    // Header
     const header = document.createElement('div');
     header.className = 'pc-modal-header';
 
@@ -132,11 +428,11 @@ export class ModalController {
     titleWrap.innerHTML = `
       <div class="pc-avatar">C</div>
       <div>
-        <h2>PC de Carlitos · Plataforma Web (Árbol DAG)</h2>
+        <h2>PC de Carlitos · Plataforma Web (DAG)</h2>
         <p class="pc-subtitle">
-          Presupuesto: <strong>$${state.budget}</strong> ·
+          Dinero: <strong>$${state.budget}</strong> ·
           Reputación: <strong>${state.reputation.toFixed(1)}★</strong> ·
-          Bonos activos: +$${effects.priceBonus.toFixed(1)} precio,
+          Bonos: +$${effects.priceBonus.toFixed(1)} precio,
           -${Math.round(effects.shippingDiscountPct * 100)}% envío,
           +${effects.qualityRetentionBonus}% calidad
         </p>
@@ -146,23 +442,22 @@ export class ModalController {
     const closeBtn = document.createElement('button');
     closeBtn.className = 'btn';
     closeBtn.textContent = 'Cerrar [Esc]';
-    closeBtn.onclick = () => this.close(state);
+    closeBtn.onclick = () => this.closeCarlitosPc(state);
 
     header.append(titleWrap, closeBtn);
-    this.dialog.appendChild(header);
+    this.pcDialog.appendChild(header);
 
-    // Order upload bar
     const orderBar = document.createElement('div');
     orderBar.className = 'pc-order-bar';
 
     const orderInfo = document.createElement('div');
     orderInfo.className = 'pc-order-info';
     if (state.town.rawMushrooms > 0) {
-      orderInfo.innerHTML = `<strong>Lote fresco pendiente:</strong> ${state.town.rawMushrooms} hongos de Pollito (${state.town.rawQuality}% calidad) listos para subir al catálogo.`;
+      orderInfo.innerHTML = `<strong>Lote pendiente:</strong> ${state.town.rawMushrooms} hongos de Pollito (${state.town.rawQuality}% calidad).`;
     } else if (state.town.registeredOrders > 0) {
-      orderInfo.innerHTML = `<strong>Pedidos registrados:</strong> ${state.town.registeredOrders} uds esperando despacho en la Oficina de Correo.`;
+      orderInfo.innerHTML = `<strong>Paquetes listos:</strong> ${state.town.registeredOrders} uds esperando envío en los buzones del pueblo.`;
     } else {
-      orderInfo.innerHTML = `<strong>Catálogo al día:</strong> Visita a Pollito si quieres recoger un lote manual, o optimiza la red logística (Tab).`;
+      orderInfo.innerHTML = `<strong>Tienda al día:</strong> Recoge hongos con Pollito o pasa a la Red [Tab].`;
     }
 
     orderBar.appendChild(orderInfo);
@@ -170,7 +465,7 @@ export class ModalController {
     if (state.town.rawMushrooms > 0) {
       const uploadBtn = document.createElement('button');
       uploadBtn.className = 'btn pc-upload-btn';
-      uploadBtn.textContent = `Subir ${state.town.rawMushrooms} hongos a la web`;
+      uploadBtn.textContent = `Subir ${state.town.rawMushrooms} hongos`;
       uploadBtn.onclick = () => {
         registerOrderWithCarlitos(state);
         this.update(state);
@@ -179,9 +474,8 @@ export class ModalController {
       orderBar.appendChild(uploadBtn);
     }
 
-    this.dialog.appendChild(orderBar);
+    this.pcDialog.appendChild(orderBar);
 
-    // Main body: DAG grid + Reviews sidebar
     const body = document.createElement('div');
     body.className = 'pc-modal-body';
 
@@ -190,7 +484,7 @@ export class ModalController {
 
     const dagHeader = document.createElement('div');
     dagHeader.className = 'pc-section-title';
-    dagHeader.textContent = `Árbol de mejoras web (${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length} desbloqueadas)`;
+    dagHeader.textContent = `Mejoras web (${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length})`;
     dagSection.appendChild(dagHeader);
 
     const dagGrid = document.createElement('div');
@@ -232,12 +526,11 @@ export class ModalController {
 
     dagSection.appendChild(dagGrid);
 
-    // Reviews column
     const reviewsSection = document.createElement('div');
     reviewsSection.className = 'pc-reviews-section';
     const revTitle = document.createElement('div');
     revTitle.className = 'pc-section-title';
-    revTitle.textContent = `Reseñas y quejas recientes (${state.reviews.length})`;
+    revTitle.textContent = `Reseñas (${state.reviews.length})`;
     reviewsSection.appendChild(revTitle);
 
     const revList = document.createElement('div');
@@ -246,8 +539,7 @@ export class ModalController {
     if (state.reviews.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'pc-reviews-empty';
-      empty.textContent =
-        'Aún no hay reseñas. Completa un despacho en Correo o un ciclo en la Red para recibir comentarios de clientes.';
+      empty.textContent = 'Sin reseñas todavía.';
       revList.appendChild(empty);
     } else {
       for (const review of state.reviews) {
@@ -257,7 +549,7 @@ export class ModalController {
 
     reviewsSection.appendChild(revList);
     body.append(dagSection, reviewsSection);
-    this.dialog.appendChild(body);
+    this.pcDialog.appendChild(body);
 
     requestAnimationFrame(() => this.drawDagConnectors(state));
   }
@@ -310,7 +602,7 @@ export class ModalController {
     } else {
       const rootEl = document.createElement('span');
       rootEl.className = 'pc-prereq-text';
-      rootEl.textContent = 'Nodo raíz (Tier 1)';
+      rootEl.textContent = 'Nivel 1';
       footer.appendChild(rootEl);
     }
 
@@ -318,7 +610,7 @@ export class ModalController {
       const btn = document.createElement('button');
       btn.className = 'btn pc-unlock-btn';
       btn.disabled = !check.ok;
-      btn.textContent = check.ok ? 'Desbloquear' : check.missingPrerequisites.length > 0 ? 'Bloqueada' : `Falta $`;
+      btn.textContent = check.ok ? 'Desbloquear' : check.missingPrerequisites.length > 0 ? 'Bloqueada' : 'Falta $';
       if (check.reason) btn.title = check.reason;
       btn.onclick = () => {
         unlockWebUpgrade(state, node.id);
@@ -340,7 +632,7 @@ export class ModalController {
         <span class="pc-review-author">${review.author}</span>
         <span class="pc-review-stars">${renderStars(review.stars)}</span>
       </div>
-      <div class="pc-review-meta">${review.sourceLabel} · Calidad ${review.quality}%${review.isComplaint ? ' · Queja' : ''}</div>
+      <div class="pc-review-meta">${review.sourceLabel} · ${review.quality}%${review.isComplaint ? ' · Queja' : ''}</div>
       <div class="pc-review-comment">“${review.comment}”</div>
     `;
     return item;
@@ -379,25 +671,23 @@ export class ModalController {
         const y1 = fromRect.top + fromRect.height * 0.5 - gridRect.top;
         const x2 = toRect.left - gridRect.left;
         const y2 = toRect.top + toRect.height * 0.5 - gridRect.top;
-        const dx = Math.max(24, Math.abs(x2 - x1) * 0.5);
 
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute(
-          'd',
-          `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
-        );
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', x1.toFixed(1));
+        line.setAttribute('y1', y1.toFixed(1));
+        line.setAttribute('x2', x2.toFixed(1));
+        line.setAttribute('y2', y2.toFixed(1));
         const active = unlockedSet.has(prereqId) && unlockedSet.has(node.id);
         const ready = unlockedSet.has(prereqId);
-        path.setAttribute('fill', 'none');
-        path.setAttribute(
+        line.setAttribute(
           'stroke',
           active ? '#10B981' : ready ? WEB_BRANCH_META[node.branch].accentColor : '#CBD5E1',
         );
-        path.setAttribute('stroke-width', active ? '2.5' : '1.8');
+        line.setAttribute('stroke-width', active ? '2.5' : '1.8');
         if (!ready) {
-          path.setAttribute('stroke-dasharray', '5 4');
+          line.setAttribute('stroke-dasharray', '5 4');
         }
-        svg.appendChild(path);
+        svg.appendChild(line);
       }
     }
   }
