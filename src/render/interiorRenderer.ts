@@ -121,14 +121,6 @@ export class InteriorRenderer {
         ctx.fillRect(sx + 8, sy + ts - 10, ts - 16, 6);
 
         this.drawPropVisual(ctx, station.propVisual, sx, sy, ts);
-
-        if (isHighlighted) {
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
-          ctx.fillRect(sx + 4, sy + 4, ts - 8, ts - 8);
-          ctx.strokeStyle = '#10B981';
-          ctx.lineWidth = 2.5;
-          ctx.strokeRect(sx + 4, sy + 4, ts - 8, ts - 8);
-        }
       } else {
         // Station base card/bench (recto)
         ctx.fillStyle = isHighlighted ? '#FFFFFF' : '#F8FAFC';

@@ -249,12 +249,9 @@ export class TownRenderer {
       },
     );
 
-    // 5. Floating [E] interaction prompt + subtle inspect tile highlight
+    // 5. Floating [E] interaction prompt
     const nearby = getNearbyTownInteraction(state);
     if (nearby) {
-      if (nearby.kind === 'inspect') {
-        this.drawInspectHighlight(ctx, nearby.col * ts, nearby.row * ts, ts);
-      }
       const rawIx = (nearby.col + 0.5) * ts;
       const rawIy = nearby.row * ts - 16 + Math.sin(elapsedSec * 4) * 2;
       const ix = Math.max(88, Math.min(worldW - 88, rawIx));
@@ -387,21 +384,6 @@ export class TownRenderer {
     ctx.fillStyle = '#94A3B8';
     ctx.fillRect(cx - 9, y + 13, 1, 1);
     ctx.fillRect(cx + 8, y + 13, 1, 1);
-  }
-
-  private drawInspectHighlight(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    ts: number,
-  ): void {
-    ctx.save();
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
-    ctx.fillRect(x + 2, y + 2, ts - 4, ts - 4);
-    ctx.strokeStyle = '#10B981';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x + 2, y + 2, ts - 4, ts - 4);
-    ctx.restore();
   }
 
   private drawAlertDot(
