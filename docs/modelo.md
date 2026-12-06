@@ -258,12 +258,19 @@ Comandos: `npm test` corre todas las pruebas; `npm run dev` abre el juego.
 - Pasar este modelo a la plantilla del documento de 2–3 páginas.
 - Fase 2 (Pantano, carreteras): revisar la Proposición 5 con pesos de carretera.
 - Fase 4 (Río y Cumbre): puentes y drones como forma de aumentar $c(S^*,T^*)$, conectándolo con el Teorema 4.
-- Declarar el uso de IA (ver abajo) y que cada integrante pueda explicar el Teorema 4.
+- Mantener al día la sección 7 si se usan otras herramientas de IA.
 
 ## 7. Uso de inteligencia artificial
-El código del prototipo se escribió con ayuda de Gemini (Antigravity). Este documento se redactó con
-ayuda de Claude (Anthropic) a partir del código del repositorio; las demostraciones fueron revisadas por
-el grupo. *(Ajustar antes de entregar.)*
+Como pide el enunciado, declaramos qué herramientas de IA usamos y para qué:
+
+| Herramienta | Para qué la usamos |
+|---|---|
+| **Antigravity** (Google), con **Gemini** | Redactar la propuesta de una página; escribir el código del juego (`src/`), sus pruebas (`tests/`, salvo `tests/graph/modelo.test.ts`) y el plan de desarrollo (`docs/PLAN_MAESTRO_CONTEXTO_IA.md`) a partir de nuestras indicaciones. |
+| **Claude** (Anthropic), en Claude Code | Redactar este documento a partir del código del repositorio, incluidas las demostraciones de la sección 4, y escribir las pruebas `tests/graph/modelo.test.ts` que comprueban esos resultados en el código. |
+
+La idea del juego, el bloque eje, las reglas y la elección de qué demostrar son decisiones del grupo.
+Los tres integrantes respondemos por el contenido: revisamos las definiciones y las demostraciones contra
+el código, y cada uno puede explicar el modelo y el Teorema 4.
 
 ## Referencias
 - Johnsonbaugh, R. (2017). *Discrete Mathematics* (8.ª ed.). Pearson.
