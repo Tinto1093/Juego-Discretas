@@ -1,21 +1,22 @@
-import type { EdgeId, EdgeKind, NodeId } from '../core/graph';
+import type { EdgeId, EdgeKind, NodeId, TerrainType } from '../core/graph';
 import type { SpriteId } from '../render/spriteRegistry';
 import {
   CYCLE_DURATION_SEC,
   INITIAL_BUDGET,
   INITIAL_REPUTATION,
   MILESTONES,
-  POLLITO_NODE_ID,
+  POLICE_PATROL_ROUTES,
   TOWN_MAILBOX_DEFS,
   TOWN_NODE_ID,
   TOWN_SPAWN,
+  ZONE_PRODUCER_DEFS,
   type NodeKind,
+  type PolicePatrolTemplate,
 } from './constants';
 import { createValleyMap, type WorldMap } from './map';
 
 export type ToolMode =
   | 'select'
-  | 'source'
   | 'dryer'
   | 'packer'
   | 'trail'
@@ -66,7 +67,7 @@ export interface NpcDialogueOption {
 }
 
 export interface NpcDialogueState {
-  npcId: 'carlitos' | 'pollito' | 'police' | 'inspect';
+  npcId: string;
   speaker: string;
   subtitle: string;
   spriteId: SpriteId;
@@ -87,6 +88,43 @@ export interface MailboxState {
   lockedCycles: number;
 }
 
+export interface PoliceOfficerState {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  facing: 'up' | 'down' | 'left' | 'right';
+  walkPhase: number;
+  speed: number;
+  waypoints: Array<{ col: number; row: number }>;
+  waypointIdx: number;
+  waitTimer: number;
+  alertState: 'patrol' | 'investigate' | 'alert';
+  visionRange: number;
+  targetMailboxId: string | null;
+}
+
+export function createPoliceOfficerFromTemplate(
+  template: PolicePatrolTemplate,
+): PoliceOfficerState {
+  const start = template.waypoints[0] ?? { col: 21, row: 14 };
+  return {
+    id: template.id,
+    name: template.name,
+    x: start.col + 0.5,
+    y: start.row + 0.5,
+    facing: 'down',
+    walkPhase: 0,
+    speed: template.speed,
+    waypoints: template.waypoints.map((wp) => ({ col: wp.col, row: wp.row })),
+    waypointIdx: 0,
+    waitTimer: 0,
+    alertState: 'patrol',
+    visionRange: template.visionRange,
+    targetMailboxId: null,
+  };
+}
+
 export interface TownState {
   playerX: number; // tile units (float, e.g. 5.5)
   playerY: number;
@@ -101,6 +139,10 @@ export interface TownState {
   mailboxes: MailboxState[];
   lastMailboxId: string | null;
   suspicion: number; // 0..100
+  houseHeat: number; // 0..100
+  houseVisitStreak: number;
+  houseLastVisitCycle: number;
+  officers: PoliceOfficerState[];
   restaurantInaugurated: boolean;
 }
 
@@ -136,6 +178,11 @@ export interface SimEdge {
   weight: number;
   capacity: number;
   cost: number;
+  durability: number;
+  maxDurability: number;
+  crossedBiomes: TerrainType[];
+  biomeCrossings: number;
+  toll: number;
 }
 
 export interface NetworkAnalysis {
@@ -174,6 +221,8 @@ export interface CycleReport {
   revenue: number;
   marginPerUnit: number;
   bottleneckCount: number;
+  tollsPaid: number;
+  autoSoldOrders?: number;
 }
 
 export interface GameState {
@@ -207,10 +256,13 @@ export interface GameState {
   tutorialStep: TutorialStep;
   reputation: number;
   unlockedWebNodes: string[];
+  unlockedLogisticsNodes: string[];
   reviews: CustomerReview[];
   carlitosPcOpen: boolean;
   graphModalOpen: boolean;
   characterMenuOpen: boolean;
+  introOpen: boolean;
+  introSeen: boolean;
   debugMode: boolean;
   settings: GameSettings;
   activeDialogue: NpcDialogueState | null;
@@ -256,22 +308,22 @@ export function createInitialGameState(): GameState {
     environmentKind: 'town',
     discovered: true,
   };
-  const pollitoNode: SimNode = {
-    id: POLLITO_NODE_ID,
+  const zoneProducerNodes: SimNode[] = ZONE_PRODUCER_DEFS.map((def) => ({
+    id: def.id,
     kind: 'source',
-    col: 7,
-    row: 19,
-    label: 'Finca de Pollito',
+    col: def.col,
+    row: def.row,
+    label: def.label,
     qualityLevel: 0,
     capacityLevel: 0,
     fixed: true,
-    environmentKind: 'pollito_farm',
+    environmentKind: def.environmentKind,
     discovered: false,
-  };
+  }));
 
   return {
     map,
-    nodes: [townNode, pollitoNode],
+    nodes: [townNode, ...zoneProducerNodes],
     edges: [],
     nextNodeSeq: 1,
     nextEdgeSeq: 1,
@@ -286,7 +338,7 @@ export function createInitialGameState(): GameState {
     milestoneIndex: 0,
     milestoneStreak: 0,
     milestoneCompleted: false,
-    activeTool: 'source',
+    activeTool: 'select',
     selectedEdgeStartNodeId: null,
     selectedNodeId: null,
     altHeld: false,
@@ -300,10 +352,13 @@ export function createInitialGameState(): GameState {
     tutorialStep: 'talk_carlitos',
     reputation: INITIAL_REPUTATION,
     unlockedWebNodes: [],
+    unlockedLogisticsNodes: [],
     reviews: [],
     carlitosPcOpen: false,
     graphModalOpen: false,
     characterMenuOpen: false,
+    introOpen: true,
+    introSeen: false,
     debugMode: false,
     settings: {
       typewriterEnabled: true,
@@ -337,6 +392,10 @@ export function createInitialGameState(): GameState {
       })),
       lastMailboxId: null,
       suspicion: 0,
+      houseHeat: 0,
+      houseVisitStreak: 0,
+      houseLastVisitCycle: 0,
+      officers: [createPoliceOfficerFromTemplate(POLICE_PATROL_ROUTES[0])],
       restaurantInaugurated: false,
     },
     interior: null,

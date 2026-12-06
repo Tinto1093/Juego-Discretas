@@ -4,12 +4,12 @@ import {
   type DagNode,
   type DagUnlockCheck,
 } from '../core/graph';
+import { computeLogisticsEffects, type ComputedLogisticsEffects } from './logisticsTree';
 
 export type WebBranchId =
   | 'dark_clearnet'
   | 'cripto_lavado'
-  | 'opsec_anon'
-  | 'logistica_red';
+  | 'opsec_anon';
 
 export type WebUpgradeEffects = {
   priceBonus?: number;
@@ -52,11 +52,6 @@ export const WEB_BRANCH_META: Record<WebBranchId, WebBranchMeta> = {
     id: 'opsec_anon',
     name: 'OpSec / Anonimato',
     accentColor: '#FB7185',
-  },
-  logistica_red: {
-    id: 'logistica_red',
-    name: 'Logística / Red',
-    accentColor: '#38BDF8',
   },
 };
 
@@ -304,86 +299,6 @@ export const WEB_DAG_NODES: WebUpgradeNode[] = [
     colSlot: 2,
     rowSlot: 1,
   },
-
-  // Columna 4: Logística / Red (6 nodos)
-  {
-    id: 'log_ruteo',
-    label: 'Ruteo de Senderos',
-    branch: 'logistica_red',
-    tier: 1,
-    cost: 55,
-    prerequisites: [],
-    effects: { shippingDiscountPct: 0.12, qualityRetentionBonus: 5 },
-    description: 'Evita pantanos y montañas usando rutas óptimas Dijkstra.',
-    iconCode: 'DIJ',
-    colSlot: 'root',
-    rowSlot: 0,
-  },
-  {
-    id: 'log_vacio',
-    label: 'Sellado al Vacío',
-    branch: 'logistica_red',
-    tier: 2,
-    cost: 95,
-    prerequisites: ['log_ruteo'],
-    effects: { qualityRetentionBonus: 10, flowCapacityBonus: 2 },
-    description: 'Empaque compacto que conserva frescura y aumenta capacidad de carga.',
-    iconCode: 'VAC',
-    colSlot: 0,
-    rowSlot: 1,
-  },
-  {
-    id: 'log_malla',
-    label: 'Malla Gourmet',
-    branch: 'logistica_red',
-    tier: 4,
-    cost: 220,
-    prerequisites: ['log_vacio', 'prov_sustrato'],
-    effects: { flowCapacityBonus: 5, shippingDiscountPct: 0.15, priceBonus: 3.5 },
-    description: 'Sincroniza fincas, desierto y empaques rumbo al Restaurante final.',
-    iconCode: 'NET',
-    colSlot: 0,
-    rowSlot: 2,
-  },
-  {
-    id: 'prov_pollito',
-    label: 'Finca de Pollito',
-    branch: 'logistica_red',
-    tier: 1,
-    cost: 0,
-    prerequisites: [],
-    effects: { flowCapacityBonus: 1 },
-    description: 'Primer proveedor en el bosque oeste (30% cal.). Descubierto en el tutorial.',
-    iconCode: 'FRM',
-    colSlot: 1,
-    rowSlot: 1,
-  },
-  {
-    id: 'prov_sustrato',
-    label: 'Composta Estéril',
-    branch: 'logistica_red',
-    tier: 2,
-    cost: 75,
-    prerequisites: ['prov_pollito'],
-    effects: { qualityRetentionBonus: 8, flowCapacityBonus: 2 },
-    description: 'Mejora el sustrato de Pollito para reducir humedad y elevar pureza.',
-    iconCode: 'SUB',
-    colSlot: 1,
-    rowSlot: 2,
-  },
-  {
-    id: 'log_drones',
-    label: 'Flota Autónoma',
-    branch: 'logistica_red',
-    tier: 3,
-    cost: 170,
-    prerequisites: ['log_ruteo'],
-    effects: { flowCapacityBonus: 6, shippingDiscountPct: 0.12 },
-    description: 'Drones y mulas nocturnas que amplían capacidad en toda la red.',
-    iconCode: 'DRN',
-    colSlot: 2,
-    rowSlot: 1,
-  },
 ];
 
 function clamp(value: number, min: number, max: number): number {
@@ -413,4 +328,25 @@ export function canUnlockWebNode(
   budget?: number,
 ): DagUnlockCheck {
   return canUnlockDagNode(WEB_DAG_NODES, unlockedIds, nodeId, budget);
+}
+
+export interface CombinedProgressionEffects
+  extends Required<WebUpgradeEffects>,
+    ComputedLogisticsEffects {}
+
+export function computeCombinedProgressionEffects(
+  unlockedWebIds: ReadonlySet<string> | readonly string[],
+  unlockedLogisticsIds: ReadonlySet<string> | readonly string[],
+): CombinedProgressionEffects {
+  const web = computeWebEffects(unlockedWebIds);
+  const log = computeLogisticsEffects(unlockedLogisticsIds);
+
+  return {
+    ...log,
+    ...web,
+    priceBonus: web.priceBonus + log.priceBonus,
+    shippingDiscountPct: clamp(web.shippingDiscountPct + log.shippingDiscountPct, 0, 0.65),
+    qualityRetentionBonus: web.qualityRetentionBonus + log.qualityRetentionBonus,
+    flowCapacityBonus: web.flowCapacityBonus + log.flowCapacityBonus,
+  };
 }

@@ -7,27 +7,38 @@ import {
   discoverPollitoFarm,
   evaluateNetwork,
   getNodeAtCell,
+  getNodeById,
   placeEdge,
   placeNode,
 } from './engine';
+import { LOGISTICS_DAG_NODES } from './logisticsTree';
 import type { GameState } from './state';
-import { WEB_DAG_NODES, computeWebEffects } from './webTree';
+import { WEB_DAG_NODES } from './webTree';
 
 export function setupDebugGraphScenario(state: GameState): void {
   state.budget = Math.max(state.budget, 3000);
   discoverPollitoFarm(state);
 
-  const ensureNode = (kind: 'source' | 'dryer' | 'packer', col: number, row: number): string => {
+  const revealFixedSource = (id: string): string => {
+    const node = getNodeById(state, id);
+    if (!node) {
+      throw new Error(`Fixed zone producer not found: ${id}`);
+    }
+    node.discovered = true;
+    return node.id;
+  };
+
+  const ensureNode = (kind: 'dryer' | 'packer', col: number, row: number): string => {
     const existing = getNodeAtCell(state, col, row);
     if (existing) return existing.id;
     placeNode(state, kind, col, row);
     return getNodeAtCell(state, col, row)!.id;
   };
 
-  // Proveedores en múltiples biomas: Finca de Pollito (7,19 Bosque/Caquita), Pantano (45,15 Brillosos), Montaña (19,4 Alpinos)
+  // Proveedores fijos en múltiples biomas: Finca de Pollito (7,19 Bosque/Caquita), Pantano (45,15 Brillosos), Montaña (19,4 Alpinos)
   // Secaderos en Desierto Norte (30,5) y Pradera (21,14); Empaques en Pradera (28,17) y (32,21) hacia Pueblo Capicúa (30,19)
-  const srcSwampId = ensureNode('source', 45, 15);
-  const srcMountainId = ensureNode('source', 19, 4);
+  const srcSwampId = revealFixedSource('node_zone_swamp');
+  const srcMountainId = revealFixedSource('node_zone_mountain');
   const dryDesertId = ensureNode('dryer', 30, 5);
   const dryMeadowId = ensureNode('dryer', 21, 14);
   const pckNorthId = ensureNode('packer', 28, 17);
@@ -71,25 +82,26 @@ export function debugGrantBudget(state: GameState, amount = 5000): void {
 
 export function debugUnlockAllDag(state: GameState): void {
   discoverPollitoFarm(state);
-  const beforeEffects = computeWebEffects(state.unlockedWebNodes);
 
   for (const node of WEB_DAG_NODES) {
     if (!state.unlockedWebNodes.includes(node.id)) {
       state.unlockedWebNodes.push(node.id);
     }
   }
-
-  const afterEffects = computeWebEffects(state.unlockedWebNodes);
-  const flowDelta = afterEffects.flowCapacityBonus - beforeEffects.flowCapacityBonus;
-  if (flowDelta > 0) {
-    for (const edge of state.edges) {
-      edge.capacity += flowDelta;
+  for (const node of LOGISTICS_DAG_NODES) {
+    if (!state.unlockedLogisticsNodes.includes(node.id)) {
+      state.unlockedLogisticsNodes.push(node.id);
+    }
+  }
+  for (const node of state.nodes) {
+    if (node.kind === 'source') {
+      node.discovered = true;
     }
   }
 
   state.tutorialStep = 'completed';
   state.analysis = evaluateNetwork(state);
-  state.statusMessage = `Debug: Árbol DAG completo desbloqueado (${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}).`;
+  state.statusMessage = `Debug: Árboles completos desbloqueados (Web ${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}, Logística ${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length}).`;
 }
 
 export function debugStepCycle(state: GameState): boolean {

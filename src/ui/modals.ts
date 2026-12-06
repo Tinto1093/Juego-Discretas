@@ -1,14 +1,24 @@
-import { validateDag } from '../core/graph';
+import { validateDag, type DagUnlockCheck } from '../core/graph';
 import { renderCharacterPortrait } from '../render/characterPortrait';
 import type { SpriteRegistry } from '../render/spriteRegistry';
 import { computeCharacterMood } from '../simulation/characterMood';
-import { MILESTONES } from '../simulation/constants';
+import { MILESTONES, getDayNumber } from '../simulation/constants';
 import {
   getEffectiveEdgeCapacity,
   getNodeById,
   registerOrderWithCarlitos,
+  unlockLogisticsUpgrade,
   unlockWebUpgrade,
 } from '../simulation/engine';
+import {
+  LOGISTICS_BRANCH_META,
+  LOGISTICS_DAG_NODES,
+  canUnlockLogisticsNode,
+  computeLogisticsEffects,
+  getLogisticsNodeImagePath,
+  type LogisticsBranchId,
+  type LogisticsUpgradeEffects,
+} from '../simulation/logisticsTree';
 import type { CustomerReview, GameState } from '../simulation/state';
 import { applyDialogueOption } from '../simulation/town';
 import {
@@ -19,7 +29,6 @@ import {
   getWebNodeImagePath,
   type WebBranchId,
   type WebUpgradeEffects,
-  type WebUpgradeNode,
 } from '../simulation/webTree';
 
 export interface ModalCallbacks {
@@ -29,12 +38,36 @@ export interface ModalCallbacks {
   onReset: () => void;
 }
 
-const BRANCH_ORDER: WebBranchId[] = [
+const WEB_BRANCH_ORDER: WebBranchId[] = [
   'dark_clearnet',
   'cripto_lavado',
   'opsec_anon',
-  'logistica_red',
 ];
+
+const LOGISTICS_BRANCH_ORDER: LogisticsBranchId[] = [
+  'rutas_infra',
+  'biomas_zonas',
+  'flota_flujo',
+];
+
+interface DagTreeNodeView {
+  id: string;
+  label: string;
+  branch: string;
+  tier: 1 | 2 | 3 | 4;
+  cost: number;
+  prerequisites: string[];
+  description: string;
+  iconCode: string;
+  colSlot: 'root' | 0 | 1 | 2;
+  rowSlot: 0 | 1 | 2 | 3;
+}
+
+interface DagBranchMetaView {
+  id: string;
+  name: string;
+  accentColor: string;
+}
 
 const STAGE_W = 264;
 const STAGE_H = 274;
@@ -42,14 +75,14 @@ const ROOT_POS = { x: 132, y: 40 };
 const LANE_X: Record<0 | 1 | 2, number> = { 0: 46, 1: 132, 2: 218 };
 const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 40, 1: 132, 2: 224, 3: 256 };
 
-function getNodeStagePos(node: WebUpgradeNode): { x: number; y: number } {
+function getNodeStagePos(node: DagTreeNodeView): { x: number; y: number } {
   if (node.colSlot === 'root') {
     return { x: ROOT_POS.x, y: ROW_Y[node.rowSlot] };
   }
   return { x: LANE_X[node.colSlot], y: ROW_Y[node.rowSlot] };
 }
 
-function formatEffects(effects: WebUpgradeEffects): string[] {
+function formatWebEffects(effects: WebUpgradeEffects): string[] {
   const tags: string[] = [];
   if (effects.priceBonus) tags.push(`+$${effects.priceBonus.toFixed(1)} precio`);
   if (effects.shippingDiscountPct) {
@@ -76,10 +109,223 @@ function formatEffects(effects: WebUpgradeEffects): string[] {
   return tags;
 }
 
+function formatLogisticsEffects(effects: LogisticsUpgradeEffects): string[] {
+  const tags: string[] = [];
+  if (effects.unlockRoad) tags.push('Desbloquea Carreteras');
+  if (effects.unlockBridge) tags.push('Desbloquea Puentes');
+  if (effects.unlockDrone) tags.push('Desbloquea Drones');
+  if (effects.shippingDiscountPct) {
+    tags.push(`-${Math.round(effects.shippingDiscountPct * 100)}% envío`);
+  }
+  if (effects.repairDiscountPct) {
+    tags.push(`-${Math.round(effects.repairDiscountPct * 100)}% reparación`);
+  }
+  if (effects.biomeWearReductionPct) {
+    tags.push(`-${Math.round(effects.biomeWearReductionPct * 100)}% desgaste`);
+  }
+  if (effects.zoneValueBonusPct) {
+    tags.push(`+${Math.round(effects.zoneValueBonusPct * 100)}% valor zona`);
+  }
+  if (effects.zoneDiscoveryTier) {
+    tags.push(`+${effects.zoneDiscoveryTier} prospección`);
+  }
+  if (effects.qualityRetentionBonus) {
+    tags.push(`+${effects.qualityRetentionBonus}% calidad`);
+  }
+  if (effects.flowCapacityBonus) {
+    tags.push(`+${effects.flowCapacityBonus} cap. flujo`);
+  }
+  if (effects.priceBonus) tags.push(`+$${effects.priceBonus.toFixed(1)} precio`);
+  return tags;
+}
+
 function renderStars(stars: number): string {
   const clamped = Math.max(1, Math.min(5, Math.round(stars)));
   return '★'.repeat(clamped) + '☆'.repeat(5 - clamped);
 }
+
+interface IntroSlide {
+  code: string;
+  title: string;
+  stamp: string;
+  body: string;
+  accent: string;
+  drawArt: (ctx: CanvasRenderingContext2D, w: number, h: number, sprites: SpriteRegistry) => void;
+}
+
+const INTRO_SLIDES: ReadonlyArray<IntroSlide> = [
+  {
+    code: 'EXPEDIENTE 01 // EL PLAN',
+    title: 'How to Sell Mushrooms Online',
+    stamp: 'PUEBLO CAPICÚA',
+    accent: '#FACC15',
+    body: 'Pueblo Capicúa parece un rincón tranquilo... hasta que descubres que sus paladares pagan oro por hongos exóticos. Sin stock ni red logística, toca empezar desde el barrio.',
+    drawArt: (ctx, w, h, sprites) => {
+      ctx.fillStyle = '#090D16';
+      ctx.fillRect(0, 0, w, h);
+      // Estrellas pixeladas
+      ctx.fillStyle = '#475569';
+      for (const [sx, sy] of [[24, 18], [66, 12], [118, 22], [202, 14], [268, 24], [296, 16]]) {
+        ctx.fillRect(sx, sy, 2, 2);
+      }
+      // Silueta horizonte del pueblo
+      ctx.fillStyle = '#131B2E';
+      ctx.fillRect(0, 96, w, 44);
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(18, 72, 44, 24);
+      ctx.fillRect(72, 64, 52, 32);
+      ctx.fillRect(216, 68, 48, 28);
+      ctx.fillRect(272, 76, 36, 20);
+      // Monitor central estilo Gungeon dossier
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(114, 22, 92, 62);
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(114, 22, 92, 62);
+      ctx.fillStyle = '#041E17';
+      ctx.fillRect(120, 28, 80, 44);
+      ctx.fillStyle = '#00FF66';
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('MYSHROOMS.NET', 160, 41);
+      sprites.drawSprite(ctx, 'item_mushroom_raw', 148, 45, 24, 24);
+      // Suelo
+      ctx.fillStyle = '#2B1E16';
+      ctx.fillRect(0, 108, w, 32);
+      sprites.drawSprite(ctx, 'char_player', 44, 82, 34, 34);
+      sprites.drawSprite(ctx, 'node_restaurant_wide', 238, 74, 48, 40);
+    },
+  },
+  {
+    code: 'EXPEDIENTE 02 // EL HACKER',
+    title: 'Carlitos & los "Brothers"',
+    stamp: 'PIJAMA MORADA',
+    accent: '#00FF66',
+    body: 'Tu socio técnico Carlitos no se quita su pijama morada de ponis ni para desplegar nodos en la Dark Web. "Habla, brothers: ya monté la tienda en línea, ustedes traigan los hongos."',
+    drawArt: (ctx, w, h, sprites) => {
+      ctx.fillStyle = '#060B10';
+      ctx.fillRect(0, 0, w, h);
+      // Cuarto oscuro con brillo neón
+      ctx.fillStyle = '#0B1820';
+      ctx.fillRect(18, 16, w - 36, 92);
+      ctx.strokeStyle = '#00FF66';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(18, 16, w - 36, 92);
+      // Pantallas DAG de fondo
+      ctx.fillStyle = '#052E1E';
+      ctx.fillRect(36, 28, 78, 46);
+      ctx.fillRect(206, 28, 78, 46);
+      ctx.strokeStyle = '#22D3EE';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(52, 42);
+      ctx.lineTo(75, 58);
+      ctx.lineTo(98, 40);
+      ctx.moveTo(222, 56);
+      ctx.lineTo(246, 38);
+      ctx.lineTo(268, 54);
+      ctx.stroke();
+      ctx.fillStyle = '#00FF66';
+      ctx.fillRect(50, 40, 5, 5);
+      ctx.fillRect(73, 56, 5, 5);
+      ctx.fillRect(96, 38, 5, 5);
+      // Carlitos en el centro
+      sprites.drawSprite(ctx, 'char_carlitos', 136, 54, 48, 48);
+      // Globo de texto pixel
+      ctx.fillStyle = '#FFF4D6';
+      ctx.fillRect(102, 22, 116, 22);
+      ctx.strokeStyle = '#140B06';
+      ctx.strokeRect(102, 22, 116, 22);
+      ctx.fillStyle = '#140B06';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('"¡Habla, brothers!"', 160, 37);
+      ctx.fillStyle = '#1E1410';
+      ctx.fillRect(0, 108, w, 32);
+    },
+  },
+  {
+    code: 'EXPEDIENTE 03 // PROVEEDOR',
+    title: 'La Finca de Polla Joven',
+    stamp: 'BOSQUE OESTE',
+    accent: '#22C55E',
+    body: 'En el bosque oeste te espera la Finca de Polla Joven: galpón rural, vacas curiosas y hongos Caquita recién brotados. Habla con Carlitos primero para que te pase las coordenadas.',
+    drawArt: (ctx, w, h, sprites) => {
+      ctx.fillStyle = '#0B1A14';
+      ctx.fillRect(0, 0, w, h);
+      // Árboles del bosque
+      ctx.fillStyle = '#143825';
+      for (let x = 8; x < w; x += 38) {
+        ctx.fillRect(x, 20, 24, 62);
+        ctx.fillStyle = '#1F4D34';
+        ctx.fillRect(x + 4, 12, 16, 14);
+        ctx.fillStyle = '#143825';
+      }
+      // Pradera / tierra de la finca
+      ctx.fillStyle = '#2B4229';
+      ctx.fillRect(0, 82, w, 58);
+      ctx.fillStyle = '#6E4F3A';
+      ctx.fillRect(110, 92, 100, 48);
+      // Galpón + Polisombra + Polla Joven
+      sprites.drawSprite(ctx, 'node_farm', 44, 44, 56, 56);
+      sprites.drawSprite(ctx, 'char_pollito', 142, 64, 40, 40);
+      sprites.drawSprite(ctx, 'item_mushroom_raw', 214, 80, 24, 24);
+      sprites.drawSprite(ctx, 'item_mushroom_raw', 244, 80, 24, 24);
+      // Vaca pixelada simple en el corral
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(262, 60, 26, 16);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(268, 63, 7, 6);
+      ctx.fillRect(280, 62, 6, 8);
+      ctx.fillRect(264, 76, 4, 6);
+      ctx.fillRect(282, 76, 4, 6);
+    },
+  },
+  {
+    code: 'EXPEDIENTE 04 // OPSEC Y GRAFOS',
+    title: 'Buzones, Patrullas y Red',
+    stamp: 'MODO [M]',
+    accent: '#38BDF8',
+    body: 'El Oficial Vargas vigila los buzones del pueblo: rota envíos para no levantar sospechas. Luego abre el Mapa [M] y diseña rutas óptimas con Dijkstra, flujo máximo y Kruskal.',
+    drawArt: (ctx, w, h, sprites) => {
+      ctx.fillStyle = '#090E17';
+      ctx.fillRect(0, 0, w, h);
+      // Mitad izquierda: calle con buzón y policía
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(0, 92, 158, 48);
+      // Cono de linterna policial
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(106, 78);
+      ctx.lineTo(36, 54);
+      ctx.lineTo(36, 102);
+      ctx.closePath();
+      ctx.fill();
+      // Buzón
+      ctx.fillStyle = '#DC2626';
+      ctx.fillRect(26, 70, 18, 22);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(30, 75, 10, 3);
+      sprites.drawSprite(ctx, 'npc_police', 96, 62, 38, 38);
+      // Divisor expediente
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(159, 10, 2, h - 20);
+      // Mitad derecha: grafo s -> sec -> emp -> t
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(188, 72);
+      ctx.lineTo(222, 44);
+      ctx.lineTo(258, 92);
+      ctx.lineTo(294, 66);
+      ctx.stroke();
+      sprites.drawSprite(ctx, 'node_farm', 174, 58, 28, 28);
+      sprites.drawSprite(ctx, 'node_dryer', 208, 30, 28, 28);
+      sprites.drawSprite(ctx, 'node_packer', 244, 78, 28, 28);
+      sprites.drawSprite(ctx, 'node_post_market', 280, 52, 28, 28);
+    },
+  },
+];
 
 export class ModalController {
   private readonly sprites: SpriteRegistry;
@@ -88,6 +334,8 @@ export class ModalController {
   private readonly pcBackdrop: HTMLElement;
   private readonly pcDialog: HTMLElement;
   private selectedWebNodeId: string = 'app_catalog';
+  private selectedLogisticsNodeId: string = 'log_ruteo';
+  private logisticsTreeOpen = false;
   private showReviewsPanel = false;
   private lastPcSig = '';
 
@@ -97,8 +345,15 @@ export class ModalController {
 
   private readonly charBackdrop: HTMLElement;
   private readonly charDialog: HTMLElement;
-  private charMenuTab: 'portrait' | 'controls' | 'options' = 'portrait';
+  private charMenuTab: 'portrait' | 'inventory' | 'controls' | 'options' = 'portrait';
+  private resetArmed = false;
+  private resetConfirmTimer: number | null = null;
   private lastCharSig = '';
+
+  private readonly introBackdrop: HTMLElement;
+  private readonly introDialog: HTMLElement;
+  private introSlideIndex = 0;
+  private lastIntroSig = '';
 
   private readonly dialogueBox: HTMLElement;
   private lastDialogueSig = '';
@@ -110,12 +365,16 @@ export class ModalController {
     this.sprites = sprites;
     this.callbacks = callbacks;
 
-    // 1. Modal PC de Carlitos (Árbol de Progresión Hacker)
+    // 1. Modal PC de Carlitos / Árbol de Logística (Progresión Hacker)
     this.pcBackdrop = document.createElement('div');
     this.pcBackdrop.className = 'modal-backdrop hacker-backdrop';
     this.pcBackdrop.addEventListener('click', (e) => {
       if (e.target === this.pcBackdrop && this.currentState) {
-        this.closeCarlitosPc(this.currentState);
+        if (this.logisticsTreeOpen) {
+          this.closeLogisticsTree(this.currentState);
+        } else {
+          this.closeCarlitosPc(this.currentState);
+        }
       }
     });
 
@@ -159,12 +418,62 @@ export class ModalController {
     this.dialogueBox = document.createElement('div');
     this.dialogueBox.className = 'npc-dialogue';
 
-    root.append(this.pcBackdrop, this.graphBackdrop, this.charBackdrop, this.dialogueBox);
+    // 5. Cinemática Intro estilo Enter the Gungeon
+    this.introBackdrop = document.createElement('div');
+    this.introBackdrop.className = 'modal-backdrop intro-backdrop';
+    this.introDialog = document.createElement('div');
+    this.introDialog.className = 'intro-modal';
+    this.introDialog.setAttribute('role', 'dialog');
+    this.introDialog.setAttribute('aria-modal', 'true');
+    this.introBackdrop.appendChild(this.introDialog);
+
+    root.append(
+      this.pcBackdrop,
+      this.graphBackdrop,
+      this.charBackdrop,
+      this.dialogueBox,
+      this.introBackdrop,
+    );
+  }
+
+  isLogisticsTreeOpen(): boolean {
+    return this.logisticsTreeOpen;
+  }
+
+  openCarlitosModal(state: GameState): void {
+    this.logisticsTreeOpen = false;
+    state.carlitosPcOpen = true;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
+  openLogisticsTree(state: GameState): void {
+    state.carlitosPcOpen = false;
+    this.logisticsTreeOpen = true;
+    this.showReviewsPanel = false;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
+  closeLogisticsTree(state: GameState): void {
+    if (!this.logisticsTreeOpen) return;
+    this.logisticsTreeOpen = false;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
+  toggleLogisticsTree(state: GameState): void {
+    if (this.logisticsTreeOpen) {
+      this.closeLogisticsTree(state);
+    } else {
+      this.openLogisticsTree(state);
+    }
   }
 
   closeCarlitosPc(state: GameState): void {
-    if (!state.carlitosPcOpen) return;
+    if (!state.carlitosPcOpen && !this.logisticsTreeOpen) return;
     state.carlitosPcOpen = false;
+    this.logisticsTreeOpen = false;
     this.showReviewsPanel = false;
     this.update(state);
     this.callbacks.onStateChanged();
@@ -177,10 +486,19 @@ export class ModalController {
     this.callbacks.onStateChanged();
   }
 
+  private disarmResetConfirm(): void {
+    if (this.resetConfirmTimer !== null) {
+      window.clearTimeout(this.resetConfirmTimer);
+      this.resetConfirmTimer = null;
+    }
+    this.resetArmed = false;
+  }
+
   closeCharacterMenu(state: GameState): void {
     if (!state.characterMenuOpen) return;
     state.characterMenuOpen = false;
     this.charMenuTab = 'portrait';
+    this.disarmResetConfirm();
     this.update(state);
     this.callbacks.onStateChanged();
   }
@@ -192,8 +510,28 @@ export class ModalController {
     this.callbacks.onStateChanged();
   }
 
+  advanceIntro(state: GameState): void {
+    if (!state.introOpen) return;
+    if (this.introSlideIndex < INTRO_SLIDES.length - 1) {
+      this.introSlideIndex += 1;
+      this.update(state);
+      return;
+    }
+    this.skipIntro(state);
+  }
+
+  skipIntro(state: GameState): void {
+    if (!state.introOpen && state.introSeen) return;
+    state.introOpen = false;
+    state.introSeen = true;
+    this.introSlideIndex = 0;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
   update(state: GameState): void {
     this.currentState = state;
+    this.updateIntroOverlay(state);
     this.updateCarlitosPc(state);
     this.updateGraphModal(state);
     this.updateCharacterMenu(state);
@@ -201,29 +539,37 @@ export class ModalController {
   }
 
   private updateCarlitosPc(state: GameState): void {
-    this.pcBackdrop.classList.toggle('visible', state.carlitosPcOpen);
-    if (!state.carlitosPcOpen) {
+    if (state.carlitosPcOpen && this.logisticsTreeOpen) {
+      this.logisticsTreeOpen = false;
+    }
+
+    const isOpen = state.carlitosPcOpen || this.logisticsTreeOpen;
+    this.pcBackdrop.classList.toggle('visible', isOpen);
+    if (!isOpen) {
       this.lastPcSig = 'closed';
       return;
     }
 
+    const mode: 'web' | 'logistics' = state.carlitosPcOpen ? 'web' : 'logistics';
     const sig = [
-      'open',
+      mode,
       state.budget,
       state.reputation.toFixed(2),
       state.town.rawMushrooms,
       state.town.rawQuality,
       state.town.registeredOrders,
       state.unlockedWebNodes.join(','),
+      state.unlockedLogisticsNodes.join(','),
       state.reviews.length,
       state.reviews[0]?.id ?? '',
       this.selectedWebNodeId,
+      this.selectedLogisticsNodeId,
       this.showReviewsPanel,
     ].join('|');
 
     if (sig === this.lastPcSig) return;
     this.lastPcSig = sig;
-    this.renderCarlitosPc(state);
+    this.renderProgressionModal(state, mode);
   }
 
   private updateGraphModal(state: GameState): void {
@@ -242,6 +588,7 @@ export class ModalController {
       analysis.shortestPathDistance,
       analysis.infraEfficiencyPct ?? 'null',
       state.unlockedWebNodes.join(','),
+      state.unlockedLogisticsNodes.join(','),
       state.altLocked,
     ].join('|');
 
@@ -254,6 +601,7 @@ export class ModalController {
     this.charBackdrop.classList.toggle('visible', state.characterMenuOpen);
     if (!state.characterMenuOpen) {
       this.charMenuTab = 'portrait';
+      this.disarmResetConfirm();
       this.lastCharSig = 'closed';
       return;
     }
@@ -261,13 +609,22 @@ export class ModalController {
     const sig = [
       'open',
       this.charMenuTab,
+      this.resetArmed,
       state.budget,
       state.reputation.toFixed(2),
       state.town.suspicion,
+      state.town.rawMushrooms,
+      state.town.rawQuality,
+      state.town.registeredOrders,
+      state.town.registeredQuality,
       state.cycleCount,
+      getDayNumber(state.cycleCount),
       state.town.manualDispatches,
       state.milestoneCompleted,
       state.unlockedWebNodes.length,
+      state.unlockedLogisticsNodes.length,
+      state.nodes.filter((n) => n.discovered).length,
+      state.edges.length,
       state.speedMultiplier,
       state.settings.typewriterEnabled,
       state.altLocked,
@@ -443,6 +800,7 @@ export class ModalController {
     };
 
     const strip1 = makeStrip('strip-1', 'Árbol de Progresión', false, () => {
+      this.disarmResetConfirm();
       state.characterMenuOpen = false;
       state.carlitosPcOpen = true;
       this.charMenuTab = 'portrait';
@@ -450,21 +808,29 @@ export class ModalController {
       this.callbacks.onStateChanged();
     });
 
-    const strip2 = makeStrip('strip-2', 'Controles', this.charMenuTab === 'controls', () => {
+    const strip2 = makeStrip('strip-2', 'Inventario', this.charMenuTab === 'inventory', () => {
+      this.disarmResetConfirm();
+      this.charMenuTab = this.charMenuTab === 'inventory' ? 'portrait' : 'inventory';
+      this.update(state);
+    });
+
+    const strip3 = makeStrip('strip-3', 'Controles', this.charMenuTab === 'controls', () => {
+      this.disarmResetConfirm();
       this.charMenuTab = this.charMenuTab === 'controls' ? 'portrait' : 'controls';
       this.update(state);
     });
 
-    const strip3 = makeStrip('strip-3', 'Opciones', this.charMenuTab === 'options', () => {
+    const strip4 = makeStrip('strip-4', 'Opciones', this.charMenuTab === 'options', () => {
+      this.disarmResetConfirm();
       this.charMenuTab = this.charMenuTab === 'options' ? 'portrait' : 'options';
       this.update(state);
     });
 
-    // 4ta franja dividida: Panel de Grafos [G] / Cerrar [Esc]
-    const strip4Wrap = document.createElement('div');
-    strip4Wrap.className = 'char-strip-wrap strip-4';
-    const strip4Inner = document.createElement('div');
-    strip4Inner.className = 'char-strip-split';
+    // 5ta franja dividida: Panel de Grafos [G] / Cerrar [Esc]
+    const strip5Wrap = document.createElement('div');
+    strip5Wrap.className = 'char-strip-wrap strip-5';
+    const strip5Inner = document.createElement('div');
+    strip5Inner.className = 'char-strip-split';
 
     const graphsBtn = document.createElement('button');
     graphsBtn.type = 'button';
@@ -488,10 +854,10 @@ export class ModalController {
       this.closeCharacterMenu(state);
     };
 
-    strip4Inner.append(graphsBtn, closeBtn);
-    strip4Wrap.appendChild(strip4Inner);
+    strip5Inner.append(graphsBtn, closeBtn);
+    strip5Wrap.appendChild(strip5Inner);
 
-    frame.append(strip1, strip2, strip3, strip4Wrap);
+    frame.append(strip1, strip2, strip3, strip4, strip5Wrap);
 
     // Columna derecha: Retrato dinámico o panel Controles / Opciones
     const rightCol = document.createElement('div');
@@ -521,11 +887,70 @@ export class ModalController {
       microStats.className = 'char-micro-stats';
       microStats.innerHTML = `
         <span>Ciclos <strong>${state.cycleCount}</strong></span>
-        <span>Despachos <strong>${state.town.manualDispatches}</strong></span>
         <span>Web <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong></span>
+        <span>Log. <strong>${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length}</strong></span>
       `;
 
       rightCol.append(canvas, moodBadge, moodNote, microStats);
+    } else if (this.charMenuTab === 'inventory') {
+      const panelHead = document.createElement('div');
+      panelHead.className = 'char-panel-head';
+      panelHead.innerHTML = '<h3>Inventario · Mochila y Red</h3>';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'btn char-back-btn';
+      backBtn.textContent = '← Ver Retrato';
+      backBtn.onclick = () => {
+        backBtn.blur();
+        this.disarmResetConfirm();
+        this.charMenuTab = 'portrait';
+        this.update(state);
+      };
+      panelHead.appendChild(backBtn);
+
+      const discoveredNodes = state.nodes.filter((n) => n.discovered).length;
+      const dayNumber = getDayNumber(state.cycleCount);
+
+      const invBody = document.createElement('div');
+      invBody.className = 'char-inventory-list';
+      invBody.innerHTML = `
+        <div class="char-inv-section">
+          <div class="char-inv-title">Mochila (Operación Manual)</div>
+          <div class="char-control-row">
+            <span>Hongos crudos</span>
+            <strong>${state.town.rawMushrooms} uds (${state.town.rawMushrooms > 0 ? `${state.town.rawQuality}% cal.` : '—'})</strong>
+          </div>
+          <div class="char-control-row">
+            <span>Pedidos en web</span>
+            <strong>${state.town.registeredOrders} uds (${state.town.registeredOrders > 0 ? `${state.town.registeredQuality}% cal.` : '—'})</strong>
+          </div>
+          <div class="char-control-row">
+            <span>Despachos en buzón</span>
+            <strong>${state.town.manualDispatches}</strong>
+          </div>
+        </div>
+        <div class="char-inv-section">
+          <div class="char-inv-title">Red y Progreso</div>
+          <div class="char-control-row">
+            <span>Jornada actual</span>
+            <strong>Día ${dayNumber} (${state.cycleCount} ciclos)</strong>
+          </div>
+          <div class="char-control-row">
+            <span>Nodos Árbol Web</span>
+            <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong>
+          </div>
+          <div class="char-control-row">
+            <span>Nodos Logística</span>
+            <strong>${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length}</strong>
+          </div>
+          <div class="char-control-row">
+            <span>Infraestructura</span>
+            <strong>${discoveredNodes} nodos · ${state.edges.length} rutas</strong>
+          </div>
+        </div>
+      `;
+
+      rightCol.append(panelHead, invBody);
     } else if (this.charMenuTab === 'controls') {
       const panelHead = document.createElement('div');
       panelHead.className = 'char-panel-head';
@@ -536,6 +961,7 @@ export class ModalController {
       backBtn.textContent = '← Ver Retrato';
       backBtn.onclick = () => {
         backBtn.blur();
+        this.disarmResetConfirm();
         this.charMenuTab = 'portrait';
         this.update(state);
       };
@@ -546,12 +972,13 @@ export class ModalController {
       const bindings: Array<[string, string]> = [
         ['WASD / Flechas', 'Mover personaje'],
         ['E', 'Interactuar / Inspeccionar / Entrar'],
-        ['M / Tab', 'Abrir o cerrar Mapa de Red'],
+        ['M', 'Abrir o cerrar Mapa de Red'],
         ['F', 'Menú de personaje'],
         ['G', 'Panel de Grafos'],
         ['P', 'Pausar / Reanudar'],
         ['Alt', 'Mostrar capa de Grafos'],
-        ['1–5 / 0', 'Herramientas en Red'],
+        ['L', 'Árbol de Logística'],
+        ['1–4 / 0, S', 'Herramientas en Red'],
         ['Esc', 'Cerrar menú / Salir de interior'],
       ];
       for (const [key, desc] of bindings) {
@@ -572,6 +999,7 @@ export class ModalController {
       backBtn.textContent = '← Ver Retrato';
       backBtn.onclick = () => {
         backBtn.blur();
+        this.disarmResetConfirm();
         this.charMenuTab = 'portrait';
         this.update(state);
       };
@@ -659,10 +1087,32 @@ export class ModalController {
 
       const resetBtn = document.createElement('button');
       resetBtn.type = 'button';
-      resetBtn.className = 'btn char-reset-btn';
-      resetBtn.textContent = 'Reiniciar Partida';
+      resetBtn.className = `btn char-reset-btn${this.resetArmed ? ' char-reset-armed' : ''}`;
+      resetBtn.textContent = this.resetArmed ? '¿Confirmar reinicio?' : 'Reiniciar Partida';
+      if (this.resetArmed) {
+        resetBtn.style.background = '#DC2626';
+        resetBtn.style.borderColor = '#FEF08A';
+        resetBtn.style.color = '#FFFFFF';
+        resetBtn.style.fontWeight = '700';
+      }
       resetBtn.onclick = () => {
         resetBtn.blur();
+        if (!this.resetArmed) {
+          this.resetArmed = true;
+          if (this.resetConfirmTimer !== null) {
+            window.clearTimeout(this.resetConfirmTimer);
+          }
+          this.resetConfirmTimer = window.setTimeout(() => {
+            this.resetConfirmTimer = null;
+            this.resetArmed = false;
+            if (this.currentState && this.currentState.characterMenuOpen && this.charMenuTab === 'options') {
+              this.update(this.currentState);
+            }
+          }, 4000);
+          this.update(state);
+          return;
+        }
+        this.disarmResetConfirm();
         state.characterMenuOpen = false;
         this.charMenuTab = 'portrait';
         this.callbacks.onReset();
@@ -683,6 +1133,7 @@ export class ModalController {
     const webEffects = computeWebEffects(state.unlockedWebNodes);
     const effectiveDemand = milestone.demand + webEffects.demandBonus;
     const dagCheck = validateDag(WEB_DAG_NODES);
+    const logDagCheck = validateDag(LOGISTICS_DAG_NODES);
 
     const header = document.createElement('div');
     header.className = 'pc-modal-header';
@@ -760,11 +1211,11 @@ export class ModalController {
 
       <div class="graph-stat-card">
         <div class="graph-stat-head">
-          <span>Árbol Web (DAG · Kahn)</span>
-          <strong>${state.unlockedWebNodes.length} / ${WEB_DAG_NODES.length}</strong>
+          <span>Árboles DAG · Kahn</span>
+          <strong>Web ${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length} · Log. ${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length}</strong>
         </div>
-        <div class="graph-bar-track"><div class="graph-bar-fill violet" style="width:${Math.round((state.unlockedWebNodes.length / WEB_DAG_NODES.length) * 100)}%"></div></div>
-        <div class="graph-stat-meta">Orden topológico: ${dagCheck.isDag ? 'Acíclico válido' : 'Error'} · ${dagCheck.topoOrder.length} nodos</div>
+        <div class="graph-bar-track"><div class="graph-bar-fill violet" style="width:${Math.round(((state.unlockedWebNodes.length + state.unlockedLogisticsNodes.length) / (WEB_DAG_NODES.length + LOGISTICS_DAG_NODES.length)) * 100)}%"></div></div>
+        <div class="graph-stat-meta">Orden topológico: ${dagCheck.isDag && logDagCheck.isDag ? 'Acíclicos válidos' : 'Error'} · Web ${dagCheck.topoOrder.length} + Log. ${logDagCheck.topoOrder.length} nodos</div>
       </div>
     `;
     body.appendChild(cards);
@@ -824,27 +1275,85 @@ export class ModalController {
     this.graphDialog.appendChild(body);
   }
 
-  private renderCarlitosPc(state: GameState): void {
+  private renderProgressionModal(state: GameState, mode: 'web' | 'logistics'): void {
     this.pcDialog.innerHTML = '';
-    const unlockedSet = new Set(state.unlockedWebNodes);
 
-    if (!WEB_DAG_NODES.some((n) => n.id === this.selectedWebNodeId)) {
-      const firstAvail = WEB_DAG_NODES.find(
-        (n) => !unlockedSet.has(n.id) && canUnlockWebNode(state.unlockedWebNodes, n.id, state.budget).ok,
-      );
-      this.selectedWebNodeId = firstAvail?.id ?? WEB_DAG_NODES[0].id;
+    const isWeb = mode === 'web';
+    const nodes: DagTreeNodeView[] = isWeb ? WEB_DAG_NODES : LOGISTICS_DAG_NODES;
+    const branchOrder: string[] = isWeb ? WEB_BRANCH_ORDER : LOGISTICS_BRANCH_ORDER;
+    const branchMeta: Record<string, DagBranchMetaView> = isWeb
+      ? WEB_BRANCH_META
+      : LOGISTICS_BRANCH_META;
+    const unlockedIds = isWeb ? state.unlockedWebNodes : state.unlockedLogisticsNodes;
+    const unlockedSet = new Set(unlockedIds);
+    const canUnlock = (nodeId: string): DagUnlockCheck =>
+      isWeb
+        ? canUnlockWebNode(state.unlockedWebNodes, nodeId, state.budget)
+        : canUnlockLogisticsNode(state.unlockedLogisticsNodes, nodeId, state.budget);
+    const unlockNode = (nodeId: string): void => {
+      if (isWeb) {
+        unlockWebUpgrade(state, nodeId);
+      } else {
+        unlockLogisticsUpgrade(state, nodeId);
+      }
+      this.update(state);
+      this.callbacks.onStateChanged();
+    };
+    const getImagePath = (nodeId: string): string =>
+      isWeb ? getWebNodeImagePath(nodeId) : getLogisticsNodeImagePath(nodeId);
+    const getEffectsTags = (nodeId: string): string[] => {
+      if (isWeb) {
+        const found = WEB_DAG_NODES.find((n) => n.id === nodeId);
+        return found ? formatWebEffects(found.effects) : [];
+      }
+      const found = LOGISTICS_DAG_NODES.find((n) => n.id === nodeId);
+      return found ? formatLogisticsEffects(found.effects) : [];
+    };
+
+    let selectedId = isWeb ? this.selectedWebNodeId : this.selectedLogisticsNodeId;
+    if (!nodes.some((n) => n.id === selectedId)) {
+      const firstAvail = nodes.find((n) => !unlockedSet.has(n.id) && canUnlock(n.id).ok);
+      selectedId = firstAvail?.id ?? nodes[0].id;
+      if (isWeb) this.selectedWebNodeId = selectedId;
+      else this.selectedLogisticsNodeId = selectedId;
     }
 
-    // 1. Top Terminal Header (solo título y botón cerrar; indicadores van abajo)
+    // 1. Top Terminal Header con selector de pestaña Web / Logística
     const header = document.createElement('div');
     header.className = 'hacker-header';
 
     const titleWrap = document.createElement('div');
     titleWrap.className = 'hacker-title-wrap';
-    titleWrap.innerHTML = `
-      <span class="hacker-prompt">&gt;_ CARLITOS_OS // MYSHROOMS.DAG</span>
-      <span class="hacker-subtitle">Pasa el ratón sobre cada hoja para ver su descripción · Doble clic para desbloquear</span>
-    `;
+    titleWrap.innerHTML = isWeb
+      ? `
+        <span class="hacker-prompt">&gt;_ CARLITOS_OS // MYSHROOMS.DAG</span>
+        <span class="hacker-subtitle">Árbol Web (Dark Web, Cripto y OpSec) · Doble clic para desbloquear</span>
+      `
+      : `
+        <span class="hacker-prompt">&gt;_ LOGÍSTICA_OS // RUTAS_RED.DAG</span>
+        <span class="hacker-subtitle">Árbol de Logística (Rutas, Biomas y Flota) · Doble clic para desbloquear</span>
+      `;
+
+    const headerActions = document.createElement('div');
+    headerActions.className = 'hacker-header-actions';
+
+    const webTabBtn = document.createElement('button');
+    webTabBtn.type = 'button';
+    webTabBtn.className = `hacker-btn${isWeb ? ' hacker-btn-neon active' : ''}`;
+    webTabBtn.textContent = `Web (${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length})`;
+    webTabBtn.onclick = () => {
+      webTabBtn.blur();
+      if (!isWeb) this.openCarlitosModal(state);
+    };
+
+    const logTabBtn = document.createElement('button');
+    logTabBtn.type = 'button';
+    logTabBtn.className = `hacker-btn${!isWeb ? ' hacker-btn-neon active' : ''}`;
+    logTabBtn.textContent = `Logística (${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length})`;
+    logTabBtn.onclick = () => {
+      logTabBtn.blur();
+      if (isWeb) this.openLogisticsTree(state);
+    };
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -855,11 +1364,12 @@ export class ModalController {
       this.closeCarlitosPc(state);
     };
 
-    header.append(titleWrap, closeBtn);
+    headerActions.append(webTabBtn, logTabBtn, closeBtn);
+    header.append(titleWrap, headerActions);
     this.pcDialog.appendChild(header);
 
-    // 2. Carlitos "brothers" Upload Bar (siempre visible si hay hongos, o línea compacta)
-    if (state.town.rawMushrooms > 0 || state.town.registeredOrders > 0) {
+    // 2. Carlitos "brothers" Upload Bar (solo en Árbol Web de Carlitos)
+    if (isWeb && (state.town.rawMushrooms > 0 || state.town.registeredOrders > 0)) {
       const orderBar = document.createElement('div');
       orderBar.className = 'hacker-order-bar';
 
@@ -913,10 +1423,10 @@ export class ModalController {
       tooltip.style.top = `${Math.round(top)}px`;
     };
 
-    const showLeafTooltip = (node: WebUpgradeNode, anchorEl: HTMLElement): void => {
-      const meta = WEB_BRANCH_META[node.branch];
+    const showLeafTooltip = (node: DagTreeNodeView, anchorEl: HTMLElement): void => {
+      const meta = branchMeta[node.branch];
       const isUnlocked = unlockedSet.has(node.id);
-      const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
+      const check = canUnlock(node.id);
 
       const prereqText =
         node.prerequisites.length === 0
@@ -925,13 +1435,16 @@ export class ModalController {
             : '✓ Nodo raíz de columna'
           : node.prerequisites
               .map((pid) => {
-                const pNode = WEB_DAG_NODES.find((n) => n.id === pid);
+                const pNode = nodes.find((n) => n.id === pid);
                 return `${unlockedSet.has(pid) ? '✓' : '🔒'} ${pNode?.label ?? pid}`;
               })
               .join(' · ');
 
-      const effectPills = formatEffects(node.effects)
-        .map((tag) => `<span class="hacker-effect-pill" style="border-color:${meta.accentColor};color:${meta.accentColor}">${tag}</span>`)
+      const effectPills = getEffectsTags(node.id)
+        .map(
+          (tag) =>
+            `<span class="hacker-effect-pill" style="border-color:${meta.accentColor};color:${meta.accentColor}">${tag}</span>`,
+        )
         .join('');
 
       const statusText = isUnlocked
@@ -957,13 +1470,13 @@ export class ModalController {
       positionTooltip(anchorEl.getBoundingClientRect());
     };
 
-    // 3. Grid de 4 Columnas Verticales (estética hacker con color propio por rama)
+    // 3. Grid de 3 Columnas Verticales
     const columnsGrid = document.createElement('div');
     columnsGrid.className = 'hacker-columns-grid';
 
-    for (const branchId of BRANCH_ORDER) {
-      const meta = WEB_BRANCH_META[branchId];
-      const branchNodes = WEB_DAG_NODES.filter((n) => n.branch === branchId);
+    for (const branchId of branchOrder) {
+      const meta = branchMeta[branchId];
+      const branchNodes = nodes.filter((n) => n.branch === branchId);
       const colCard = document.createElement('div');
       colCard.className = 'hacker-col';
       colCard.style.setProperty('--branch-accent', meta.accentColor);
@@ -976,7 +1489,7 @@ export class ModalController {
       const treeStage = document.createElement('div');
       treeStage.className = 'hacker-col-tree';
 
-      const svg = this.buildColumnTreeSvg(branchId, branchNodes, unlockedSet, meta.accentColor);
+      const svg = this.buildColumnTreeSvg(branchNodes, unlockedSet, meta.accentColor);
       treeStage.appendChild(svg);
 
       for (const node of branchNodes) {
@@ -984,10 +1497,10 @@ export class ModalController {
         const isRoot = node.colSlot === 'root';
         const isUnlocked = unlockedSet.has(node.id);
         const prereqsMet = node.prerequisites.every((p) => unlockedSet.has(p));
-        const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
-        const isSelected = this.selectedWebNodeId === node.id;
+        const check = canUnlock(node.id);
+        const isSelected = selectedId === node.id;
         const hasCrossPrereq = node.prerequisites.some((pid) => {
-          const pNode = WEB_DAG_NODES.find((n) => n.id === pid);
+          const pNode = nodes.find((n) => n.id === pid);
           return pNode !== undefined && pNode.branch !== node.branch;
         });
 
@@ -1005,31 +1518,47 @@ export class ModalController {
         nodeBtn.style.top = `${pos.y}px`;
         nodeBtn.setAttribute('aria-label', `${node.label}: ${node.description}`);
 
-        const statusBadge = isUnlocked ? '✓' : prereqsMet ? `$${node.cost}` : '🔒';
-        nodeBtn.innerHTML = `
-          <img class="hacker-node-img" src="${getWebNodeImagePath(node.id)}" alt="${node.label}" />
-          <span class="hacker-node-status">${statusBadge}</span>
-          ${hasCrossPrereq ? '<span class="hacker-cross-badge" title="Requiere mejora de otra columna">↗</span>' : ''}
-        `;
+        const img = document.createElement('img');
+        img.className = 'hacker-node-img';
+        img.src = getImagePath(node.id);
+        img.alt = node.label;
+        img.addEventListener('error', () => {
+          img.remove();
+          const codeSpan = document.createElement('span');
+          codeSpan.className = 'hacker-node-code';
+          codeSpan.textContent = node.iconCode;
+          nodeBtn.insertBefore(codeSpan, nodeBtn.firstChild);
+        });
 
-        nodeBtn.onmouseenter = () => {
-          showLeafTooltip(node, nodeBtn);
-        };
+        const statusSpan = document.createElement('span');
+        statusSpan.className = 'hacker-node-status';
+        statusSpan.textContent = isUnlocked ? '✓' : prereqsMet ? `$${node.cost}` : '🔒';
+
+        nodeBtn.append(img, statusSpan);
+
+        if (hasCrossPrereq) {
+          const crossBadge = document.createElement('span');
+          crossBadge.className = 'hacker-cross-badge';
+          crossBadge.title = 'Requiere mejora de otra columna';
+          crossBadge.textContent = '↗';
+          nodeBtn.appendChild(crossBadge);
+        }
+
+        nodeBtn.onmouseenter = () => showLeafTooltip(node, nodeBtn);
         nodeBtn.onmouseleave = () => {
           tooltip.hidden = true;
         };
 
         nodeBtn.onclick = () => {
           nodeBtn.blur();
-          this.selectedWebNodeId = node.id;
+          if (isWeb) this.selectedWebNodeId = node.id;
+          else this.selectedLogisticsNodeId = node.id;
           this.update(state);
         };
 
         nodeBtn.ondblclick = () => {
           if (!isUnlocked && check.ok) {
-            unlockWebUpgrade(state, node.id);
-            this.update(state);
-            this.callbacks.onStateChanged();
+            unlockNode(node.id);
           }
         };
 
@@ -1038,7 +1567,6 @@ export class ModalController {
 
       colCard.appendChild(treeStage);
 
-      // Barra de porcentaje al pie de cada columna
       const unlockedInBranch = branchNodes.filter((n) => unlockedSet.has(n.id)).length;
       const pct = branchNodes.length > 0 ? Math.round((unlockedInBranch / branchNodes.length) * 100) : 0;
 
@@ -1058,8 +1586,8 @@ export class ModalController {
     this.pcDialog.appendChild(columnsGrid);
     this.pcDialog.appendChild(tooltip);
 
-    // Drawer compacto de Reseñas (solo si se activa el botón [Reseñas (N)])
-    if (this.showReviewsPanel) {
+    // Drawer compacto de Reseñas (solo en Árbol Web si se activa [Reseñas (N)])
+    if (isWeb && this.showReviewsPanel) {
       const reviewsDrawer = document.createElement('div');
       reviewsDrawer.className = 'hacker-reviews-drawer';
       const revHead = document.createElement('div');
@@ -1094,13 +1622,22 @@ export class ModalController {
     }
 
     // 4. Barra / Terminal Inferior Compacta
-    const selectedNode = WEB_DAG_NODES.find((n) => n.id === this.selectedWebNodeId) ?? WEB_DAG_NODES[0];
-    this.pcDialog.appendChild(this.createHackerTerminalBar(state, selectedNode, unlockedSet));
+    const selectedNode = nodes.find((n) => n.id === selectedId) ?? nodes[0];
+    this.pcDialog.appendChild(
+      this.createHackerTerminalBar(
+        state,
+        mode,
+        selectedNode,
+        unlockedSet,
+        nodes.length,
+        canUnlock(selectedNode.id),
+        () => unlockNode(selectedNode.id),
+      ),
+    );
   }
 
   private buildColumnTreeSvg(
-    branchId: WebBranchId,
-    branchNodes: WebUpgradeNode[],
+    branchNodes: DagTreeNodeView[],
     unlockedSet: ReadonlySet<string>,
     accentColor: string,
   ): SVGSVGElement {
@@ -1113,75 +1650,26 @@ export class ModalController {
 
     const branchMap = new Map(branchNodes.map((n) => [n.id, n]));
 
-    const drawLine = (
-      fromPos: { x: number; y: number },
-      toPos: { x: number; y: number },
-      fromActive: boolean,
-      toActive: boolean,
-      dashed = false,
-      label?: string,
-    ): void => {
-      const line = document.createElementNS(NS, 'line');
-      line.setAttribute('x1', String(fromPos.x));
-      line.setAttribute('y1', String(fromPos.y));
-      line.setAttribute('x2', String(toPos.x));
-      line.setAttribute('y2', String(toPos.y));
-      const color =
-        fromActive && toActive
-          ? accentColor
-          : fromActive
-            ? accentColor
-            : '#1E293B';
-      line.setAttribute('stroke', color);
-      line.setAttribute('stroke-width', fromActive && toActive ? '3' : '2');
-      if (fromActive && !toActive) {
-        line.setAttribute('stroke-opacity', '0.55');
-      }
-      if (dashed) {
-        line.setAttribute('stroke-dasharray', '4 3');
-      }
-      svg.appendChild(line);
-
-      if (label) {
-        const text = document.createElementNS(NS, 'text');
-        text.setAttribute('x', String(Math.round((fromPos.x + toPos.x) * 0.5) + 4));
-        text.setAttribute('y', String(Math.round((fromPos.y + toPos.y) * 0.5)));
-        text.setAttribute('fill', '#94A3B8');
-        text.setAttribute('font-size', '9');
-        text.setAttribute('font-family', 'monospace');
-        text.textContent = label;
-        svg.appendChild(text);
-      }
-    };
-
-    // Líneas intra-columna (rectas entre padre e hijo)
     for (const node of branchNodes) {
       const toPos = getNodeStagePos(node);
       for (const prereqId of node.prerequisites) {
         const prereqNode = branchMap.get(prereqId);
-        if (!prereqNode) continue; // Cross-column se muestra en badge + terminal inferior
-        drawLine(
-          getNodeStagePos(prereqNode),
-          toPos,
-          unlockedSet.has(prereqNode.id),
-          unlockedSet.has(node.id),
-        );
-      }
-    }
+        if (!prereqNode) continue;
+        const fromPos = getNodeStagePos(prereqNode);
+        const fromActive = unlockedSet.has(prereqNode.id);
+        const toActive = unlockedSet.has(node.id);
 
-    // Conector visual punteado [NPC] en Logística / Red: log_ruteo -> prov_pollito
-    if (branchId === 'logistica_red') {
-      const rootNode = branchMap.get('log_ruteo');
-      const pollitoNode = branchMap.get('prov_pollito');
-      if (rootNode && pollitoNode) {
-        drawLine(
-          getNodeStagePos(rootNode),
-          getNodeStagePos(pollitoNode),
-          true,
-          unlockedSet.has(pollitoNode.id),
-          true,
-          '[NPC]',
-        );
+        const line = document.createElementNS(NS, 'line');
+        line.setAttribute('x1', String(fromPos.x));
+        line.setAttribute('y1', String(fromPos.y));
+        line.setAttribute('x2', String(toPos.x));
+        line.setAttribute('y2', String(toPos.y));
+        line.setAttribute('stroke', fromActive ? accentColor : '#1E293B');
+        line.setAttribute('stroke-width', fromActive && toActive ? '3' : '2');
+        if (fromActive && !toActive) {
+          line.setAttribute('stroke-opacity', '0.55');
+        }
+        svg.appendChild(line);
       }
     }
 
@@ -1190,12 +1678,34 @@ export class ModalController {
 
   private createHackerTerminalBar(
     state: GameState,
-    node: WebUpgradeNode,
+    mode: 'web' | 'logistics',
+    node: DagTreeNodeView,
     unlockedSet: ReadonlySet<string>,
+    totalNodes: number,
+    check: DagUnlockCheck,
+    onUnlock: () => void,
   ): HTMLElement {
-    const effects = computeWebEffects(state.unlockedWebNodes);
+    const isWeb = mode === 'web';
     const isUnlocked = unlockedSet.has(node.id);
-    const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
+    let bonusesText = '';
+    if (isWeb) {
+      const effects = computeWebEffects(state.unlockedWebNodes);
+      bonusesText = `+$${effects.priceBonus.toFixed(1)} precio · -${Math.round(effects.shippingDiscountPct * 100)}% envío · +${effects.qualityRetentionBonus}% cal.`;
+    } else {
+      const effects = computeLogisticsEffects(state.unlockedLogisticsNodes);
+      const infraUnlocked = [
+        effects.unlockRoad ? 'Carretera' : null,
+        effects.unlockBridge ? 'Puente' : null,
+        effects.unlockDrone ? 'Dron' : null,
+      ]
+        .filter(Boolean)
+        .join('/');
+      bonusesText = `-${Math.round(effects.shippingDiscountPct * 100)}% envío · -${Math.round(effects.biomeWearReductionPct * 100)}% desgaste · +${effects.flowCapacityBonus} cap.${infraUnlocked ? ` · ${infraUnlocked}` : ''}`;
+    }
+
+    const unlockedCount = isWeb
+      ? state.unlockedWebNodes.length
+      : state.unlockedLogisticsNodes.length;
 
     const bar = document.createElement('div');
     bar.className = 'hacker-terminal-bar';
@@ -1213,11 +1723,11 @@ export class ModalController {
       </div>
       <div class="hacker-stat-box">
         <span class="hacker-stat-label">NODOS</span>
-        <strong class="hacker-stat-value nodes">${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong>
+        <strong class="hacker-stat-value nodes">${unlockedCount}/${totalNodes}</strong>
       </div>
       <div class="hacker-stat-box bonuses">
         <span class="hacker-stat-label">BONOS ACTIVOS</span>
-        <strong class="hacker-stat-bonuses">+$${effects.priceBonus.toFixed(1)} precio · -${Math.round(effects.shippingDiscountPct * 100)}% envío · +${effects.qualityRetentionBonus}% cal.</strong>
+        <strong class="hacker-stat-bonuses">${bonusesText}</strong>
       </div>
     `;
 
@@ -1238,23 +1748,25 @@ export class ModalController {
     unlockBtn.onclick = () => {
       unlockBtn.blur();
       if (!isUnlocked && check.ok) {
-        unlockWebUpgrade(state, node.id);
-        this.update(state);
-        this.callbacks.onStateChanged();
+        onUnlock();
       }
     };
 
-    const reviewsBtn = document.createElement('button');
-    reviewsBtn.type = 'button';
-    reviewsBtn.className = `hacker-btn${this.showReviewsPanel ? ' active' : ''}`;
-    reviewsBtn.textContent = `[Reseñas (${state.reviews.length})]`;
-    reviewsBtn.onclick = () => {
-      reviewsBtn.blur();
-      this.showReviewsPanel = !this.showReviewsPanel;
-      this.update(state);
-    };
+    actions.appendChild(unlockBtn);
 
-    actions.append(unlockBtn, reviewsBtn);
+    if (isWeb) {
+      const reviewsBtn = document.createElement('button');
+      reviewsBtn.type = 'button';
+      reviewsBtn.className = `hacker-btn${this.showReviewsPanel ? ' active' : ''}`;
+      reviewsBtn.textContent = `[Reseñas (${state.reviews.length})]`;
+      reviewsBtn.onclick = () => {
+        reviewsBtn.blur();
+        this.showReviewsPanel = !this.showReviewsPanel;
+        this.update(state);
+      };
+      actions.appendChild(reviewsBtn);
+    }
+
     bar.append(statsPanel, actions);
     return bar;
   }
@@ -1271,5 +1783,97 @@ export class ModalController {
       <div class="hacker-review-comment">“${review.comment}”</div>
     `;
     return item;
+  }
+
+  private updateIntroOverlay(state: GameState): void {
+    this.introBackdrop.classList.toggle('visible', state.introOpen);
+    if (!state.introOpen) {
+      this.introSlideIndex = 0;
+      this.lastIntroSig = 'closed';
+      return;
+    }
+
+    const clampedIdx = Math.max(0, Math.min(INTRO_SLIDES.length - 1, this.introSlideIndex));
+    this.introSlideIndex = clampedIdx;
+    const sig = `open|${clampedIdx}`;
+    if (sig === this.lastIntroSig) return;
+    this.lastIntroSig = sig;
+    this.renderIntroCutscene(state, INTRO_SLIDES[clampedIdx], clampedIdx);
+  }
+
+  private renderIntroCutscene(state: GameState, slide: IntroSlide, index: number): void {
+    this.introDialog.innerHTML = '';
+    this.introDialog.style.setProperty('--intro-accent', slide.accent);
+
+    const topBar = document.createElement('div');
+    topBar.className = 'intro-topbar';
+    topBar.innerHTML = `
+      <span class="intro-code">${slide.code}</span>
+      <span class="intro-counter">${String(index + 1).padStart(2, '0')} / ${String(INTRO_SLIDES.length).padStart(2, '0')}</span>
+    `;
+
+    const skipBtn = document.createElement('button');
+    skipBtn.type = 'button';
+    skipBtn.className = 'btn intro-skip-btn';
+    skipBtn.textContent = 'Saltar [Esc]';
+    skipBtn.onclick = () => {
+      skipBtn.blur();
+      this.skipIntro(state);
+    };
+    topBar.appendChild(skipBtn);
+
+    const stage = document.createElement('div');
+    stage.className = 'intro-stage';
+
+    const artCanvas = document.createElement('canvas');
+    artCanvas.width = 320;
+    artCanvas.height = 140;
+    artCanvas.className = 'intro-art-canvas';
+    const actx = artCanvas.getContext('2d');
+    if (actx) {
+      actx.imageSmoothingEnabled = false;
+      slide.drawArt(actx, artCanvas.width, artCanvas.height, this.sprites);
+    }
+
+    const stamp = document.createElement('div');
+    stamp.className = 'intro-stamp';
+    stamp.textContent = slide.stamp;
+
+    stage.append(artCanvas, stamp);
+
+    const caption = document.createElement('div');
+    caption.className = 'intro-caption';
+    caption.innerHTML = `
+      <h2 class="intro-title">${slide.title}</h2>
+      <p class="intro-body">${slide.body}</p>
+    `;
+
+    const footer = document.createElement('div');
+    footer.className = 'intro-footer';
+
+    const dots = document.createElement('div');
+    dots.className = 'intro-dots';
+    for (let i = 0; i < INTRO_SLIDES.length; i++) {
+      const dot = document.createElement('span');
+      dot.className = `intro-dot${i === index ? ' active' : i < index ? ' seen' : ''}`;
+      dots.appendChild(dot);
+    }
+
+    const hint = document.createElement('span');
+    hint.className = 'intro-hint';
+    hint.textContent = '[Espacio] / [Enter] avanzar · [Esc] saltar';
+
+    const isLast = index >= INTRO_SLIDES.length - 1;
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'btn intro-next-btn';
+    nextBtn.textContent = isLast ? '¡Empezar! [Enter]' : 'Siguiente →';
+    nextBtn.onclick = () => {
+      nextBtn.blur();
+      this.advanceIntro(state);
+    };
+
+    footer.append(dots, hint, nextBtn);
+    this.introDialog.append(topBar, stage, caption, footer);
   }
 }

@@ -19,12 +19,15 @@ import {
   getActiveMission,
 } from '../../src/simulation/missions';
 import {
+  CYCLES_PER_DAY,
   DRYER_BASE_QUALITY_BONUS,
   INITIAL_REPUTATION,
   INTERIOR_COLS,
   INTERIOR_ROWS,
   MANUAL_POLLITO_BATCH_QTY,
   MAX_REPUTATION,
+  MILESTONES,
+  MILESTONE_STREAK_TARGET,
   MIN_REPUTATION,
   MUSHROOM_SPECS,
   NODE_CAPACITY_STEP,
@@ -32,11 +35,14 @@ import {
   PACKER_BASE_QUALITY_BONUS,
   POLLITO_BASE_QUALITY,
   POLLITO_NODE_ID,
+  TOWN_AMBIENT_NPCS,
   TOWN_COLS,
   TOWN_MAILBOX_DEFS,
   TOWN_NODE_ID,
   TOWN_ROWS,
   TOWN_SPAWN,
+  ZONE_PRODUCER_DEFS,
+  getDayNumber,
 } from '../../src/simulation/constants';
 import {
   debugBoostReputation,
@@ -53,19 +59,42 @@ import {
   discoverPollitoFarm,
   dispatchAtPostOffice,
   dispatchFromMailbox,
+  getEdgeRepairCost,
+  getEdgeUpgradeCost,
   getEffectiveEdgeCapacity,
+  getNextEdgeUpgradeKind,
   getNodeById,
   isRestaurantUnlocked,
   placeEdge,
   placeNode,
   registerOrderWithCarlitos,
+  repairEdge,
+  resetGameState,
+  unlockLogisticsUpgrade,
   unlockWebUpgrade,
+  upgradeEdge,
+  upgradeNodeDirect,
   upgradeNodeInInterior,
 } from '../../src/simulation/engine';
 import {
+  SAVE_STORAGE_KEY,
+  SAVE_VERSION,
+  loadGameState,
+  saveGameState,
+} from '../../src/simulation/persistence';
+import {
+  LOGISTICS_DAG_NODES,
+  computeLogisticsEffects,
+} from '../../src/simulation/logisticsTree';
+import {
+  POLLITO_FARM_COLS,
+  POLLITO_FARM_EXIT_TILES,
+  POLLITO_FARM_MAP,
+  POLLITO_FARM_ROWS,
   enterInterior,
   enterNodeEnvironment,
   exitInterior,
+  getInteriorDimensions,
   getInteriorRoomDef,
   getNearbyInteriorStation,
   interactInInterior,
@@ -149,18 +178,19 @@ function buildBasicChain(state: GameState): {
   marketId: string;
 } {
   state.budget = 5000;
-  expect(placeNode(state, 'source', 9, 6).ok).toBe(true);
+  discoverPollitoFarm(state);
   expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true);
   expect(placeNode(state, 'packer', 28, 17).ok).toBe(true);
 
-  const [source, dryer, packer] = state.nodes.slice(-3);
+  const [dryer, packer] = state.nodes.slice(-2);
+  const sourceId = POLLITO_NODE_ID;
   const marketId = TOWN_NODE_ID;
-  expect(placeEdge(state, source.id, dryer.id, 'trail').ok).toBe(true);
+  expect(placeEdge(state, sourceId, dryer.id, 'trail').ok).toBe(true);
   expect(placeEdge(state, dryer.id, packer.id, 'trail').ok).toBe(true);
   expect(placeEdge(state, packer.id, marketId, 'trail').ok).toBe(true);
 
   return {
-    sourceId: source.id,
+    sourceId,
     dryerId: dryer.id,
     packerId: packer.id,
     marketId,
@@ -600,13 +630,16 @@ describe('Mapa de la ciudad 40x32, colisiones, salidas e interacciones', () => {
     expect(correoOffice.width).toBe(4);
     expect(correoOffice.col).toBe(26);
 
-    const policeNpc = TOWN_NPCS.find((n) => n.id === 'police')!;
-    expect(policeNpc).toBeDefined();
-    expect(policeNpc.col).toBeGreaterThanOrEqual(plazaMinCol);
-    expect(policeNpc.col).toBeLessThanOrEqual(plazaMaxCol);
-    expect(policeNpc.row).toBeGreaterThanOrEqual(plazaMinRow);
-    expect(policeNpc.row).toBeLessThanOrEqual(plazaMaxRow);
-    expect(TOWN_MAP[policeNpc.row][policeNpc.col]).toBe('path');
+    const initialState = createInitialGameState();
+    const vargasOfficer = initialState.town.officers.find((o) => o.id === 'vargas')!;
+    expect(vargasOfficer).toBeDefined();
+    const vargasCol = Math.floor(vargasOfficer.x);
+    const vargasRow = Math.floor(vargasOfficer.y);
+    expect(vargasCol).toBeGreaterThanOrEqual(plazaMinCol);
+    expect(vargasCol).toBeLessThanOrEqual(plazaMaxCol);
+    expect(vargasRow).toBeGreaterThanOrEqual(plazaMinRow);
+    expect(vargasRow).toBeLessThanOrEqual(plazaMaxRow);
+    expect(TOWN_MAP[vargasRow][vargasCol]).toBe('path');
 
     // 5. Río vertical limpio en el borde este (cols 35..38) con puente de salida de camiones (rows 15..17) y fuente 3x3 alineada (18..20, 15..17)
     expect(waterTiles.length).toBe(4 * (TOWN_ROWS - 2 - 3));
@@ -841,7 +874,8 @@ describe('Interiores 10x7 y mejoras por nodo', () => {
     const packerId = state.nodes.find((n) => n.kind === 'packer')!.id;
     expect(upgradeNodeInInterior(state, dryerId, 'capacity').ok).toBe(true);
     expect(upgradeNodeInInterior(state, packerId, 'capacity').ok).toBe(true);
-    expect(state.analysis.maxFlow).toBe(10 + NODE_CAPACITY_STEP);
+    // prov_pollito aporta +1 flowCapacityBonus -> 10 + 1 + NODE_CAPACITY_STEP (5) = 16
+    expect(state.analysis.maxFlow).toBe(10 + 1 + NODE_CAPACITY_STEP);
     expect(state.analysis.maxFlow).toBe(sumMinCutCapacity(state));
 
     // deleteNode limpia selectedNodeId cuando coincide
@@ -881,68 +915,73 @@ describe('Propagación de calidad, seguridad ante ciclos, DAG web y reputación'
     const state = createInitialGameState();
     state.budget = 6000;
 
-    // Dos ramas hacia Pueblo Capicúa: src -> dry -> pck1 (80%, cap 27) y -> pck2 (90%, cap 12)
-    expect(placeNode(state, 'source', 9, 6).ok).toBe(true);
+    // Dos ramas hacia Pueblo Capicúa: src (Pollito) -> dry -> pck1 (80%, cap 28) y -> pck2 (90%, cap 13)
+    discoverPollitoFarm(state);
     expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true);
     expect(placeNode(state, 'packer', 28, 17).ok).toBe(true);
     expect(placeNode(state, 'packer', 29, 18).ok).toBe(true);
 
-    const [src, dry, pck1, pck2] = state.nodes.slice(-4);
-    expect(placeEdge(state, src.id, dry.id, 'road').ok).toBe(true);
-    expect(placeEdge(state, src.id, dry.id, 'road').ok).toBe(true); // cap > 50 aguas arriba
+    const [dry, pck1, pck2] = state.nodes.slice(-3);
+    expect(placeEdge(state, POLLITO_NODE_ID, dry.id, 'road').ok).toBe(true);
+    expect(placeEdge(state, POLLITO_NODE_ID, dry.id, 'road').ok).toBe(true); // cap > 50 aguas arriba
     expect(placeEdge(state, dry.id, pck1.id, 'road').ok).toBe(true);
-    expect(placeEdge(state, dry.id, pck1.id, 'trail').ok).toBe(true); // cap = 35 para saturar 27
+    expect(placeEdge(state, dry.id, pck1.id, 'trail').ok).toBe(true); // cap = 37 para saturar 28
     expect(placeEdge(state, dry.id, pck2.id, 'road').ok).toBe(true);
-    expect(placeEdge(state, pck1.id, TOWN_NODE_ID, 'road').ok).toBe(true); // cap = 25 + 2 pradera = 27
-    expect(placeEdge(state, pck2.id, TOWN_NODE_ID, 'trail').ok).toBe(true); // cap = 10 + 2 pradera = 12
+    expect(placeEdge(state, pck1.id, TOWN_NODE_ID, 'road').ok).toBe(true); // cap = 25 + 2 pradera + 1 prov_pollito = 28
+    expect(placeEdge(state, pck2.id, TOWN_NODE_ID, 'trail').ok).toBe(true); // cap = 10 + 2 pradera + 1 prov_pollito = 13
 
     // Subir pck2 a calidad Nv.1 (+10% => 90%)
     expect(upgradeNodeInInterior(state, pck2.id, 'quality').ok).toBe(true);
 
-    // Flujo: 27 por pck1 (80%) + 12 por pck2 (90%) => (27*80 + 12*90)/39 = 83
-    expect(state.analysis.maxFlow).toBe(39);
-    expect(state.analysis.productQuality).toBe(Math.round((27 * 80 + 12 * 90) / 39));
+    // Flujo: 28 por pck1 (80%) + 13 por pck2 (90%) => (28*80 + 13*90)/41
+    expect(state.analysis.maxFlow).toBe(41);
+    expect(state.analysis.productQuality).toBe(Math.round((28 * 80 + 13 * 90) / 41));
   });
 
-  it('unlockWebUpgrade descuenta presupuesto, aplica efectos DAG en aristas existentes/nuevas y advanceSimulation actualiza reseñas, reputación y análisis', () => {
+  it('unlockLogisticsUpgrade y unlockWebUpgrade aplican efectos combinados y advanceSimulation actualiza reseñas, reputación y análisis', () => {
     const state = createInitialGameState();
     const { sourceId, dryerId, packerId, marketId } = buildBasicChain(state);
 
     // No se puede desbloquear tier 2 sin prerrequisito
-    const blocked = unlockWebUpgrade(state, 'log_vacio');
-    expect(blocked.ok).toBe(false);
+    expect(unlockLogisticsUpgrade(state, 'log_vacio')).toBe(false);
 
-    // Desbloquear log_ruteo ($55): +5 qualityRetentionBonus, +12% shippingDiscountPct
+    // Desbloquear log_ruteo ($55): +4 qualityRetentionBonus, +12% shippingDiscountPct
     const budgetBeforeRouting = state.budget;
-    const r1 = unlockWebUpgrade(state, 'log_ruteo');
-    expect(r1.ok).toBe(true);
+    expect(unlockLogisticsUpgrade(state, 'log_ruteo')).toBe(true);
     expect(state.budget).toBe(budgetBeforeRouting - 55);
-    expect(state.unlockedWebNodes).toContain('log_ruteo');
-    expect(state.analysis.productQuality).toBe(85); // 80 + 5
+    expect(state.unlockedLogisticsNodes).toContain('log_ruteo');
+    expect(state.analysis.productQuality).toBe(84); // 80 + 4
 
-    // Desbloquear log_vacio ($95): +10 qualityRetentionBonus, +2 flowCapacityBonus
+    // Desbloquear flota_carga ($60) + log_vacio ($95): +4 flowCapacityBonus y +10 qualityRetentionBonus
     const flowBeforePkg = state.analysis.maxFlow;
     const sourceEdge = state.edges.find((e) => e.from === sourceId)!;
-    const capBeforePkg = sourceEdge.capacity;
-    const r2 = unlockWebUpgrade(state, 'log_vacio');
-    expect(r2.ok).toBe(true);
-    expect(sourceEdge.capacity).toBe(capBeforePkg + 2);
-    expect(state.analysis.maxFlow).toBe(flowBeforePkg + 2);
+    const capBeforePkg = getEffectiveEdgeCapacity(state, sourceEdge);
+    expect(unlockLogisticsUpgrade(state, 'flota_carga')).toBe(true);
+    expect(unlockLogisticsUpgrade(state, 'log_vacio')).toBe(true);
+    expect(getEffectiveEdgeCapacity(state, sourceEdge)).toBe(capBeforePkg + 4);
+    expect(state.analysis.maxFlow).toBe(flowBeforePkg + 4);
     expect(state.analysis.maxFlow).toBe(sumMinCutCapacity(state));
-    expect(state.analysis.productQuality).toBe(95); // min(100, 80 + 5 + 10)
+    expect(state.analysis.productQuality).toBe(94); // 80 + 4 + 10
 
-    // Nueva arista hereda el bono de computeWebEffects
-    const effects = computeWebEffects(state.unlockedWebNodes);
-    expect(effects.flowCapacityBonus).toBe(2);
+    // Nueva arista hereda el bono combinado de computeLogisticsEffects
+    const logEffects = computeLogisticsEffects(state.unlockedLogisticsNodes);
+    expect(logEffects.flowCapacityBonus).toBe(5); // 1 (prov_pollito) + 2 (flota_carga) + 2 (log_vacio)
     expect(placeEdge(state, packerId, marketId, 'trail').ok).toBe(true);
     const newestEdge = state.edges[state.edges.length - 1];
-    expect(newestEdge.capacity).toBe(10 + effects.flowCapacityBonus);
+    expect(getEffectiveEdgeCapacity(state, newestEdge)).toBe(
+      10 + 2 + logEffects.flowCapacityBonus, // +2 pradera del packer
+    );
     expect(state.analysis.maxFlow).toBe(sumMinCutCapacity(state));
 
-    // advanceSimulation con calidad 100% (5★) sube reputación, genera reseña y actualiza effectiveSalePrice/analysis
+    // Mejorar también el árbol Web para verificar bonos combinados en advanceSimulation
+    expect(unlockWebUpgrade(state, 'app_catalog').ok).toBe(true);
+    const webEffects = computeWebEffects(state.unlockedWebNodes);
+    expect(webEffects.priceBonus).toBe(1.5);
+
+    // advanceSimulation con calidad 94% (5★) sube reputación, genera reseña y actualiza effectiveSalePrice/analysis
     const repBeforeSim = state.reputation;
     const priceBeforeSim = state.analysis.effectiveSalePrice;
-    const cyclesToAdvance = 5;
+    const cyclesToAdvance = 2;
     for (let i = 0; i < cyclesToAdvance; i++) {
       const completed = advanceSimulation(state, state.cycleDuration);
       expect(completed).toBe(true);
@@ -1020,7 +1059,7 @@ describe('Buzones con sospecha y diálogos con NPCs', () => {
     // Descubrir Finca de Pollito desde el diálogo
     applyDialogueOption(state, 'discover_pollito');
     expect(getNodeById(state, POLLITO_NODE_ID)?.discovered).toBe(true);
-    expect(state.unlockedWebNodes).toContain('prov_pollito');
+    expect(state.unlockedLogisticsNodes).toContain('prov_pollito');
 
     // Abrir PC desde diálogo de Carlitos
     expect(interactInTown(state).handled).toBe(true);
@@ -1030,14 +1069,15 @@ describe('Buzones con sospecha y diálogos con NPCs', () => {
     expect(state.activeDialogue).toBeNull();
     state.carlitosPcOpen = false;
 
-    // Entrar al nodo Finca de Pollito y hablar con Pollito en su estación
+    // Entrar al nodo Finca de Polla Joven y hablar con Polla Joven en su estación (7, 2)
     expect(enterNodeEnvironment(state, POLLITO_NODE_ID)).toBe(true);
     expect(state.viewMode).toBe('interior');
     expect(state.interior?.kind).toBe('pollito_farm');
-    state.interior!.playerX = 2.5;
+    state.interior!.playerX = 7.5;
     state.interior!.playerY = 2.8;
     expect(interactInInterior(state).handled).toBe(true);
     expect(state.activeDialogue?.npcId).toBe('pollito');
+    expect(state.activeDialogue?.speaker).toBe('Polla Joven');
     applyDialogueOption(state, 'collect');
     expect(state.town.rawMushrooms).toBe(MANUAL_POLLITO_BATCH_QTY);
 
@@ -1096,26 +1136,33 @@ describe('Nodos-Entorno, Biomas 44x28 y Modo Debug', () => {
     expect(state.currentNodeId).toBe(TOWN_NODE_ID);
   });
 
-  it('permite colocar Proveedores (s) en los 5 biomas y bloquea colocar Mercados adicionales', () => {
+  it('bloquea colocar Proveedores (s) y Mercados libres, y pre-carga las 5 fincas fijas en los 5 biomas', () => {
     const state = createInitialGameState();
     state.budget = 5000;
 
-    const biomeCoords: Array<{ terrain: Exclude<TerrainType, 'road'>; col: number; row: number }> = [
-      { terrain: 'forest', col: 9, row: 6 },
-      { terrain: 'meadow', col: 21, row: 14 },
-      { terrain: 'desert', col: 30, row: 5 },
-      { terrain: 'swamp', col: 45, row: 15 },
-      { terrain: 'mountain', col: 19, row: 4 },
-    ];
+    // No se pueden colocar Proveedores ni Mercados adicionales manualmente
+    const srcAttempt = placeNode(state, 'source', 9, 6);
+    expect(srcAttempt.ok).toBe(false);
+    expect(srcAttempt.reason).toBe(
+      'Los proveedores son fincas fijas del mapa; descúbrelos avanzando de zona.',
+    );
 
-    for (const { terrain, col, row } of biomeCoords) {
-      expect(getCell(state.map, col, row)?.terrain).toBe(terrain);
-      expect(placeNode(state, 'source', col, row).ok).toBe(true);
-    }
-
-    // No se pueden colocar Mercados adicionales: la mercancía sale únicamente por Pueblo Capicúa
     expect(placeNode(state, 'market', 3, 3).ok).toBe(false);
     expect(placeNode(state, 'market', 50, 10).ok).toBe(false);
+
+    // Las 5 fincas fijas cubren los 5 biomas en ZONE_PRODUCER_DEFS
+    expect(ZONE_PRODUCER_DEFS).toHaveLength(5);
+    const terrains = new Set<TerrainType>();
+    for (const def of ZONE_PRODUCER_DEFS) {
+      const node = getNodeById(state, def.id);
+      expect(node).toBeDefined();
+      expect(node?.kind).toBe('source');
+      expect(node?.fixed).toBe(true);
+      expect(node?.discovered).toBe(false);
+      expect(getCell(state.map, def.col, def.row)?.terrain).toBe(def.terrain);
+      terrains.add(def.terrain);
+    }
+    expect(terrains).toEqual(new Set(['forest', 'meadow', 'desert', 'swamp', 'mountain']));
   });
 
   it('getMushroomSpecForTerrain y getBiomeBonusForNode devuelven exactamente las 5 variedades y perks por bioma', () => {
@@ -1224,19 +1271,22 @@ describe('Nodos-Entorno, Biomas 44x28 y Modo Debug', () => {
     for (const terrain of orderedTerrains) {
       const state = createInitialGameState();
       state.budget = 5000;
-      // Normalizar la franja de prueba para que distancia e intermedio sean idénticos, conservando el bioma del source y dryer en desierto / packer en pradera
+      // Normalizar la franja de prueba para que distancia e intermedio sean idénticos, conservando el bioma del source fijo y dryer en desierto / packer en pradera
       for (let c = 10; c <= 21; c++) {
         state.map.cells[14][c].terrain = 'meadow';
       }
-      state.map.cells[14][10].terrain = terrain; // source
+      state.map.cells[14][10].terrain = terrain; // source fijo reubicado para comparar a distancia idéntica
       state.map.cells[14][15].terrain = 'desert'; // dryer (+25 + 12)
       state.map.cells[14][19].terrain = 'meadow'; // packer (+20 + 5)
 
-      expect(placeNode(state, 'source', 10, 14).ok).toBe(true);
+      const src = getNodeById(state, POLLITO_NODE_ID)!;
+      src.discovered = true;
+      src.col = 10;
+      src.row = 14;
       expect(placeNode(state, 'dryer', 15, 14).ok).toBe(true);
       expect(placeNode(state, 'packer', 19, 14).ok).toBe(true);
 
-      const [src, dry, pck] = state.nodes.slice(-3);
+      const [dry, pck] = state.nodes.slice(-2);
       expect(placeEdge(state, src.id, dry.id, 'trail').ok).toBe(true);
       expect(placeEdge(state, dry.id, pck.id, 'trail').ok).toBe(true);
       expect(placeEdge(state, pck.id, TOWN_NODE_ID, 'trail').ok).toBe(true);
@@ -1329,6 +1379,7 @@ describe('Nodos-Entorno, Biomas 44x28 y Modo Debug', () => {
 
     debugUnlockAllDag(state);
     expect(state.unlockedWebNodes).toHaveLength(WEB_DAG_NODES.length);
+    expect(state.unlockedLogisticsNodes).toHaveLength(LOGISTICS_DAG_NODES.length);
 
     debugBoostReputation(state);
     expect(state.reputation).toBe(4.5);
@@ -1503,14 +1554,15 @@ describe('Caja de misiones paso a paso (R2)', () => {
     const m1 = getActiveMission(state);
     expect(m1.id).toBe('talk_carlitos');
     expect(m1.step).toBe(1);
-    expect(m1.totalSteps).toBe(6);
+    expect(m1.totalSteps).toBe(7);
     expect(m1.completed).toBe(false);
 
-    // Paso 2: Visitar y cosechar en Pollito
+    // Paso 2: Visitar y cosechar en Polla Joven
     discoverPollitoFarm(state);
     const m2 = getActiveMission(state);
     expect(m2.id).toBe('visit_pollito');
     expect(m2.step).toBe(2);
+    expect(m2.totalSteps).toBe(7);
     expect(m2.completed).toBe(false);
 
     // Paso 3: Registrar lote con Carlitos
@@ -1518,6 +1570,7 @@ describe('Caja de misiones paso a paso (R2)', () => {
     const m3 = getActiveMission(state);
     expect(m3.id).toBe('register_carlitos');
     expect(m3.step).toBe(3);
+    expect(m3.totalSteps).toBe(7);
     expect(m3.completed).toBe(false);
 
     // Paso 4: Despachar por buzón
@@ -1525,27 +1578,45 @@ describe('Caja de misiones paso a paso (R2)', () => {
     const m4 = getActiveMission(state);
     expect(m4.id).toBe('dispatch_mailbox');
     expect(m4.step).toBe(4);
+    expect(m4.totalSteps).toBe(7);
     expect(m4.completed).toBe(false);
 
-    // Paso 5: Conectar la red
+    // Paso 5: Instalar Secadero y Empaque
     dispatchFromMailbox(state, 'mb_norte');
     const m5 = getActiveMission(state);
-    expect(m5.id).toBe('connect_network');
+    expect(m5.id).toBe('build_first_network');
     expect(m5.step).toBe(5);
+    expect(m5.totalSteps).toBe(7);
     expect(m5.completed).toBe(false);
 
-    // Paso 6: Subir a 4.0★
-    buildBasicChain(state);
+    // Paso 6: Conectar la red tras colocar Secadero y Empaque
+    state.budget = 5000;
+    expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true);
+    expect(placeNode(state, 'packer', 28, 17).ok).toBe(true);
     const m6 = getActiveMission(state);
-    expect(m6.id).toBe('grow_empire');
+    expect(m6.id).toBe('connect_network');
     expect(m6.step).toBe(6);
+    expect(m6.totalSteps).toBe(7);
     expect(m6.completed).toBe(false);
-    expect(m6.description).toContain('4.0★');
+
+    // Paso 7: Subir a 4.0★ una vez conectada la red
+    const [dryer, packer] = state.nodes.slice(-2);
+    expect(placeEdge(state, POLLITO_NODE_ID, dryer.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, dryer.id, packer.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, packer.id, TOWN_NODE_ID, 'trail').ok).toBe(true);
+    const m7 = getActiveMission(state);
+    expect(m7.id).toBe('grow_empire');
+    expect(m7.step).toBe(7);
+    expect(m7.totalSteps).toBe(7);
+    expect(m7.completed).toBe(false);
+    expect(m7.description).toContain('4.0★');
 
     // Objetivo Final: Restaurante listo y luego inaugurado
     state.reputation = 4.0;
     const mReady = getActiveMission(state);
     expect(mReady.id).toBe('restaurant_ready');
+    expect(mReady.step).toBe(7);
+    expect(mReady.totalSteps).toBe(7);
     expect(mReady.completed).toBe(false);
 
     state.town.playerX = 26.5;
@@ -1692,5 +1763,392 @@ describe('Estado emocional del personaje y retrato pixel-art (R3)', () => {
       expect(calls.some((c) => c.op === 'fillRect')).toBe(true);
       expect(getSaveDepth()).toBe(0);
     }
+  });
+});
+
+describe('Fase 2: Zonas fijas, multi-conexión, desgaste y mejoras de rutas', () => {
+  it('avanza milestoneIndex al cumplir racha, resetea racha y descubre productores fijos de la nueva zona', () => {
+    const state = createInitialGameState();
+    state.budget = 6000;
+    discoverPollitoFarm(state);
+
+    // Conectar Pollito -> dryer -> packer -> Pueblo Capicúa con capacidad >= demanda inicial (20)
+    expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true);
+    expect(placeNode(state, 'packer', 28, 17).ok).toBe(true);
+    const [dry, pck] = state.nodes.slice(-2);
+
+    expect(placeEdge(state, POLLITO_NODE_ID, dry.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, POLLITO_NODE_ID, dry.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, dry.id, pck.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, dry.id, pck.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, pck.id, TOWN_NODE_ID, 'trail').ok).toBe(true);
+    expect(placeEdge(state, pck.id, TOWN_NODE_ID, 'trail').ok).toBe(true);
+
+    expect(state.milestoneIndex).toBe(0);
+    expect(getNodeById(state, 'node_zone_meadow')?.discovered).toBe(false);
+    expect(getNodeById(state, 'node_zone_desert')?.discovered).toBe(false);
+
+    for (let i = 0; i < MILESTONE_STREAK_TARGET; i++) {
+      expect(advanceSimulation(state, state.cycleDuration)).toBe(true);
+    }
+
+    expect(state.milestoneIndex).toBe(1);
+    expect(state.milestoneStreak).toBe(0);
+    expect(state.milestoneCompleted).toBe(false);
+    expect(getNodeById(state, 'node_zone_meadow')?.discovered).toBe(true);
+    expect(getNodeById(state, 'node_zone_desert')?.discovered).toBe(true);
+    expect(getNodeById(state, 'node_zone_swamp')?.discovered).toBe(false);
+    expect(state.statusMessage).toContain(MILESTONES[1].name);
+  });
+
+  it('agrega calidad correctamente con >1 fuente en un secadero y >1 secadero a distinta profundidad en un empaque', () => {
+    const state = createInitialGameState();
+    state.budget = 8000;
+    discoverPollitoFarm(state); // bosque 30%
+    const meadowSrc = getNodeById(state, 'node_zone_meadow')!;
+    meadowSrc.discovered = true; // pradera 50%
+
+    // Rama A (profundidad 2 en secaderos): Pollito (30%) -> dry1 (55%) -> dry2 (55%) -> pck1
+    // Rama B (profundidad 1 en secaderos): Pradera (50%) -> dry3 (75%) -> pck1
+    // Con el bug antiguo (uHop < myHop), dry2 (hop 2) era descartado por pck1 (myHop = 2)
+    expect(placeNode(state, 'dryer', 14, 18).ok).toBe(true); // dry1 (pradera)
+    expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true); // dry2 (pradera)
+    expect(placeNode(state, 'dryer', 35, 22).ok).toBe(true); // dry3 (pradera)
+    expect(placeNode(state, 'packer', 28, 17).ok).toBe(true); // pck1 (pradera +5)
+
+    const [dry1, dry2, dry3, pck1] = state.nodes.slice(-4);
+    expect(placeEdge(state, POLLITO_NODE_ID, dry1.id, 'trail').ok).toBe(true); // cap 10 + 2 + 1 = 13
+    expect(placeEdge(state, dry1.id, dry2.id, 'trail').ok).toBe(true); // cap 11
+    expect(placeEdge(state, dry2.id, pck1.id, 'trail').ok).toBe(true); // cap 11 (flow 11, q=55)
+    expect(placeEdge(state, meadowSrc.id, dry3.id, 'trail').ok).toBe(true); // cap 11
+    expect(placeEdge(state, dry3.id, pck1.id, 'trail').ok).toBe(true); // cap 11 (flow 11, q=75)
+    expect(placeEdge(state, pck1.id, TOWN_NODE_ID, 'road').ok).toBe(true); // cap 25 + 2 + 1 = 28
+
+    // Flujo total 22: 11 de dry2 (55 + 20 = 75) y 11 de dry3 (75 + 20 = 95) -> promedio 85 + 5 pradera = 90
+    expect(state.analysis.connected).toBe(true);
+    expect(state.analysis.maxFlow).toBe(22);
+    expect(state.analysis.productQuality).toBe(90);
+
+    // También >1 fuente directamente a un mismo secadero (con saturación aguas abajo avisa flujo 0 en nueva arista)
+    const state2 = createInitialGameState();
+    state2.budget = 8000;
+    discoverPollitoFarm(state2);
+    const desertSrc = getNodeById(state2, 'node_zone_desert')!;
+    desertSrc.discovered = true; // desierto 45%
+
+    expect(placeNode(state2, 'dryer', 21, 14).ok).toBe(true);
+    expect(placeNode(state2, 'packer', 28, 17).ok).toBe(true);
+    const [sharedDry, sharedPck] = state2.nodes.slice(-2);
+    expect(placeEdge(state2, POLLITO_NODE_ID, sharedDry.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state2, sharedDry.id, sharedPck.id, 'road').ok).toBe(true); // cap 26
+    expect(placeEdge(state2, sharedPck.id, TOWN_NODE_ID, 'road').ok).toBe(true); // cap 28
+    expect(placeEdge(state2, desertSrc.id, sharedDry.id, 'trail').ok).toBe(true); // cap 11
+
+    // Ambas fuentes envían flujo (13 de Pollito al 30%, 11 de Desierto al 45%)
+    const expectedAvgRaw = (13 * 30 + 11 * 45) / 24;
+    const expectedQuality = Math.round(
+      expectedAvgRaw + DRYER_BASE_QUALITY_BONUS + PACKER_BASE_QUALITY_BONUS + 5,
+    );
+    expect(state2.analysis.maxFlow).toBe(24);
+    expect(state2.analysis.productQuality).toBe(expectedQuality);
+  });
+
+  it('upgradeNodeDirect, upgradeEdge, repairEdge y desgaste por bioma en advanceSimulation funcionan correctamente', () => {
+    const state = createInitialGameState();
+    state.budget = 8000;
+    discoverPollitoFarm(state);
+    const swampSrc = getNodeById(state, 'node_zone_swamp')!;
+    swampSrc.discovered = true;
+
+    expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true);
+    expect(placeNode(state, 'packer', 28, 17).ok).toBe(true);
+    const [dry, pck] = state.nodes.slice(-2);
+
+    // Conectar desde pantano (alto desgaste) y verificar aviso de 0 flujo al añadir ruta saturada
+    expect(placeEdge(state, swampSrc.id, dry.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, dry.id, pck.id, 'trail').ok).toBe(true);
+    expect(placeEdge(state, pck.id, TOWN_NODE_ID, 'trail').ok).toBe(true);
+
+    // Conectar una ruta paralela cuando la salida aguas abajo ya está saturada -> statusMessage con 0 flujo
+    expect(placeEdge(state, swampSrc.id, dry.id, 'trail').ok).toBe(true);
+    const extraEdge = state.edges[state.edges.length - 1];
+    expect(state.analysis.edgeFlows.get(extraEdge.id)).toBe(0);
+    expect(state.statusMessage).toContain('0 flujo');
+
+    // upgradeNodeDirect: sube calidad y capacidad directamente, y rechaza capacidad en mercado
+    const directState = createInitialGameState();
+    const { dryerId: directDryerId } = buildBasicChain(directState);
+    const budgetBeforeDirect = directState.budget;
+    expect(directState.analysis.productQuality).toBe(80);
+    expect(upgradeNodeDirect(directState, directDryerId, 'quality')).toBe(true);
+    expect(getNodeById(directState, directDryerId)?.qualityLevel).toBe(1);
+    expect(directState.budget).toBeLessThan(budgetBeforeDirect);
+    expect(directState.analysis.productQuality).toBe(80 + NODE_QUALITY_STEP);
+    expect(upgradeNodeDirect(directState, directDryerId, 'capacity')).toBe(true);
+    expect(getNodeById(directState, directDryerId)?.capacityLevel).toBe(1);
+    expect(upgradeNodeDirect(directState, TOWN_NODE_ID, 'capacity')).toBe(false);
+
+    expect(upgradeNodeDirect(state, dry.id, 'quality')).toBe(true);
+    expect(dry.qualityLevel).toBe(1);
+    expect(upgradeNodeDirect(state, dry.id, 'capacity')).toBe(true);
+    expect(dry.capacityLevel).toBe(1);
+
+    // Desgaste por bioma en advanceSimulation: la ruta activa que cruza pantano pierde durabilidad por ciclo
+    const swampEdge = state.edges.find((e) => e.from === swampSrc.id)!;
+    expect(swampEdge.durability).toBe(100);
+    expect(swampEdge.crossedBiomes.length).toBeGreaterThan(0);
+    expect(state.analysis.edgeFlows.get(swampEdge.id)).toBeGreaterThan(0);
+    expect(advanceSimulation(state, state.cycleDuration)).toBe(true);
+    expect(swampEdge.durability).toBeLessThan(100);
+
+    // Cuando durabilidad < 30, getEffectiveEdgeCapacity reduce capacidad proporcionalmente y avisa
+    swampEdge.durability = 31;
+    advanceSimulation(state, state.cycleDuration);
+    expect(swampEdge.durability).toBeLessThan(30);
+    expect(state.statusMessage).toContain('30%');
+    if (swampEdge.durability > 0) {
+      const reducedCap = getEffectiveEdgeCapacity(state, swampEdge);
+      const baseCap = swampEdge.capacity + 1; // +1 prov_pollito
+      expect(reducedCap).toBe(Math.max(1, Math.floor(baseCap * (swampEdge.durability / 50))));
+    }
+
+    // Si durabilidad llega a 0, capacidad efectiva es 0
+    swampEdge.durability = 0;
+    expect(getEffectiveEdgeCapacity(state, swampEdge)).toBe(0);
+
+    // repairEdge cobra getEdgeRepairCost y restaura durabilidad al 100%
+    const repairCost = getEdgeRepairCost(state, swampEdge);
+    expect(repairCost).toBeGreaterThan(0);
+    const budgetBeforeRepair = state.budget;
+    expect(repairEdge(state, swampEdge.id)).toBe(true);
+    expect(swampEdge.durability).toBe(100);
+    expect(state.budget).toBe(budgetBeforeRepair - repairCost);
+
+    // upgradeEdge requiere desbloqueos en Árbol de Logística (Carreteras y Dron)
+    expect(getNextEdgeUpgradeKind('trail')).toBe('road');
+    expect(getNextEdgeUpgradeKind('road')).toBe('drone');
+    expect(getNextEdgeUpgradeKind('drone')).toBeNull();
+    expect(upgradeEdge(state, swampEdge.id, 'road')).toBe(false);
+
+    expect(unlockLogisticsUpgrade(state, 'log_ruteo')).toBe(true);
+    expect(unlockLogisticsUpgrade(state, 'log_carreteras')).toBe(true);
+    const upgradeCostRoad = getEdgeUpgradeCost(state, swampEdge, 'road');
+    expect(upgradeCostRoad).toBeGreaterThanOrEqual(15);
+    expect(upgradeEdge(state, swampEdge.id, 'road')).toBe(true);
+    expect(swampEdge.kind).toBe('road');
+    expect(swampEdge.durability).toBe(100);
+    expect(swampEdge.capacity).toBe(25);
+
+    // Dron requiere log_drones_ruta (que depende de log_carreteras + log_drones)
+    expect(upgradeEdge(state, swampEdge.id, 'drone')).toBe(false);
+    expect(unlockLogisticsUpgrade(state, 'flota_carga')).toBe(true);
+    expect(unlockLogisticsUpgrade(state, 'flota_empaque')).toBe(true);
+    expect(unlockLogisticsUpgrade(state, 'log_drones')).toBe(true);
+    expect(unlockLogisticsUpgrade(state, 'log_drones_ruta')).toBe(true);
+    expect(upgradeEdge(state, swampEdge.id, 'drone')).toBe(true);
+    expect(swampEdge.kind).toBe('drone');
+    expect(swampEdge.capacity).toBe(20);
+  });
+});
+
+describe('Fase 4 Parte A: Días, intro, Finca de Polla Joven 14x9, NPCs ambientales y renombre', () => {
+  it('getDayNumber calcula días cada CYCLES_PER_DAY ciclos e introOpen/introSeen persisten correctamente', () => {
+    expect(CYCLES_PER_DAY).toBe(8);
+    expect(getDayNumber(-3)).toBe(1);
+    expect(getDayNumber(0)).toBe(1);
+    expect(getDayNumber(7)).toBe(1);
+    expect(getDayNumber(8)).toBe(2);
+    expect(getDayNumber(15)).toBe(2);
+    expect(getDayNumber(16)).toBe(3);
+
+    const state = createInitialGameState();
+    expect(state.introOpen).toBe(true);
+    expect(state.introSeen).toBe(false);
+
+    // resetGameState marca introSeen=true e introOpen=false para no repetir intro
+    resetGameState(state);
+    expect(state.introOpen).toBe(false);
+    expect(state.introSeen).toBe(true);
+
+    // Persistencia guarda introSeen y siempre carga introOpen=false; saves legacy con progreso infieren introSeen=true
+    const store = new Map<string, string>();
+    const mockStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (k) => store.get(k) ?? null,
+      key: (i) => Array.from(store.keys())[i] ?? null,
+      removeItem: (k) => void store.delete(k),
+      setItem: (k, v) => void store.set(k, v),
+    };
+
+    state.introOpen = true;
+    state.introSeen = true;
+    saveGameState(state, mockStorage);
+    const loaded = loadGameState(undefined, mockStorage);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.introSeen).toBe(true);
+    expect(loaded!.introOpen).toBe(false);
+
+    // Simular save legacy sin propiedad introSeen pero con cycleCount > 0
+    const rawEnvelope = JSON.parse(store.get(SAVE_STORAGE_KEY)!);
+    expect(rawEnvelope.version).toBe(SAVE_VERSION);
+    delete rawEnvelope.state.introSeen;
+    delete rawEnvelope.state.introOpen;
+    rawEnvelope.state.cycleCount = 5;
+    store.set(SAVE_STORAGE_KEY, JSON.stringify(rawEnvelope));
+
+    const loadedLegacy = loadGameState(undefined, mockStorage);
+    expect(loadedLegacy).not.toBeNull();
+    expect(loadedLegacy!.introSeen).toBe(true);
+    expect(loadedLegacy!.introOpen).toBe(false);
+  });
+
+  it('usa "Polla Joven" en textos visibles manteniendo IDs internos y hints [M]', () => {
+    const state = createInitialGameState();
+    expect(ZONE_PRODUCER_DEFS[0].id).toBe(POLLITO_NODE_ID);
+    expect(ZONE_PRODUCER_DEFS[0].label).toBe('Finca de Polla Joven');
+    expect(LOGISTICS_DAG_NODES.find((n) => n.id === 'prov_pollito')?.label).toBe(
+      'Finca de Polla Joven',
+    );
+
+    const farmRoom = getInteriorRoomDef('pollito_farm', state);
+    expect(farmRoom.title).toContain('Polla Joven');
+    expect(farmRoom.title).not.toContain('Pollito');
+
+    state.town.playerX = 21.5;
+    state.town.playerY = 8.5;
+    interactInTown(state);
+    expect(state.activeDialogue?.text).toContain('Polla Joven');
+    expect(state.activeDialogue?.text).not.toContain('Pollito');
+    applyDialogueOption(state, 'discover_pollito');
+    expect(state.statusMessage).toContain('Polla Joven');
+    expect(state.statusMessage).toContain('[M]');
+    expect(state.statusMessage).not.toContain('[Tab]');
+
+    interactInTown(state);
+    expect(state.activeDialogue?.text).toContain('[M]');
+    expect(state.activeDialogue?.text).not.toContain('[Tab]');
+  });
+
+  it('rediseña pollito_farm como granja rural 14x9 caminable con galpón, corral, polisombra, compostera y pozo', () => {
+    const state = createInitialGameState();
+    discoverPollitoFarm(state);
+    expect(enterNodeEnvironment(state, POLLITO_NODE_ID)).toBe(true);
+
+    const dims = getInteriorDimensions('pollito_farm');
+    expect(dims.cols).toBe(POLLITO_FARM_COLS);
+    expect(dims.rows).toBe(POLLITO_FARM_ROWS);
+    expect(POLLITO_FARM_COLS).toBe(14);
+    expect(POLLITO_FARM_ROWS).toBe(9);
+    expect(POLLITO_FARM_MAP).toHaveLength(POLLITO_FARM_ROWS);
+    for (const row of POLLITO_FARM_MAP) {
+      expect(row).toHaveLength(POLLITO_FARM_COLS);
+    }
+
+    const tileSet = new Set(POLLITO_FARM_MAP.flat());
+    expect(tileSet.has('barn_floor')).toBe(true);
+    expect(tileSet.has('barn_wall')).toBe(true);
+    expect(tileSet.has('shade_cloth')).toBe(true);
+    expect(tileSet.has('corral_mud')).toBe(true);
+    expect(tileSet.has('water_well')).toBe(true);
+    expect(tileSet.has('dirt_path')).toBe(true);
+    expect(tileSet.has('fence')).toBe(true);
+    expect(tileSet.has('exit')).toBe(true);
+
+    const room = getInteriorRoomDef('pollito_farm', state);
+    expect(room.cols).toBe(14);
+    expect(room.rows).toBe(9);
+    expect(room.exitTiles).toEqual(POLLITO_FARM_EXIT_TILES);
+    expect(room.stations.some((s) => s.action === 'collect_pollito')).toBe(true);
+    expect(room.stations.some((s) => s.action === 'upgrade_quality')).toBe(true);
+    expect(room.stations.some((s) => s.action === 'upgrade_capacity')).toBe(true);
+    expect(room.stations.some((s) => s.id === 'prop_cows')).toBe(true);
+    expect(room.stations.some((s) => s.id === 'prop_compost')).toBe(true);
+    expect(room.stations.some((s) => s.id === 'prop_well')).toBe(true);
+    expect(room.stations.some((s) => s.id === 'prop_selection_table')).toBe(true);
+    expect(room.stations.some((s) => s.id === 'prop_mushroom_beds')).toBe(true);
+
+    // BFS de alcanzabilidad desde la posición de entrada (7, 7) hacia todas las estaciones y salida
+    const startCol = Math.floor(state.interior!.playerX);
+    const startRow = Math.floor(state.interior!.playerY);
+    expect(isInteriorTileWalkable(startCol, startRow, 'pollito_farm')).toBe(true);
+
+    const keyOf = (c: number, r: number): string => `${c},${r}`;
+    const visited = new Set<string>([keyOf(startCol, startRow)]);
+    const queue: Array<[number, number]> = [[startCol, startRow]];
+    const dirs: ReadonlyArray<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    while (queue.length > 0) {
+      const [c, r] = queue.shift()!;
+      for (const [dc, dr] of dirs) {
+        const nc = c + dc;
+        const nr = r + dr;
+        const k = keyOf(nc, nr);
+        if (isInteriorTileWalkable(nc, nr, 'pollito_farm') && !visited.has(k)) {
+          visited.add(k);
+          queue.push([nc, nr]);
+        }
+      }
+    }
+
+    for (const exitTile of POLLITO_FARM_EXIT_TILES) {
+      expect(visited.has(keyOf(exitTile.col, exitTile.row))).toBe(true);
+    }
+    for (const station of room.stations) {
+      const reachable =
+        visited.has(keyOf(station.col, station.row)) ||
+        dirs.some(([dc, dr]) => visited.has(keyOf(station.col + dc, station.row + dr)));
+      expect(reachable, `station ${station.id} should be reachable`).toBe(true);
+    }
+
+    // Probar salida caminando hacia el portón sur
+    let exited = false;
+    for (let i = 0; i < 10; i++) {
+      if (moveInteriorPlayer(state, 0, 1, 0.1).exited) {
+        exited = true;
+        break;
+      }
+    }
+    expect(exited).toBe(true);
+    expect(state.interior).toBeNull();
+  });
+
+  it('puebla TOWN_NPCS con NPCs ambientales transitables y permite conversar [E] con ellos', () => {
+    expect(TOWN_AMBIENT_NPCS.length).toBeGreaterThanOrEqual(5);
+    expect(TOWN_NPCS.length).toBeGreaterThanOrEqual(6);
+
+    const state = createInitialGameState();
+    const ambient = TOWN_AMBIENT_NPCS[0];
+    expect(isTownTileWalkable(ambient.col, ambient.row)).toBe(true);
+
+    state.town.playerX = ambient.col + 0.5;
+    state.town.playerY = ambient.row + 0.5;
+    const nearby = getNearbyTownInteraction(state);
+    expect(nearby?.kind).toBe('npc');
+    expect(nearby?.npcId).toBe(ambient.id);
+
+    expect(interactInTown(state).handled).toBe(true);
+    expect(state.activeDialogue?.npcId).toBe(ambient.id);
+    expect(state.activeDialogue?.speaker).toBe(ambient.name);
+    expect(state.activeDialogue?.text.length).toBeGreaterThan(10);
+    expect(state.activeDialogue?.options[0]?.action).toBe('close');
+    applyDialogueOption(state, 'close');
+    expect(state.activeDialogue).toBeNull();
+
+    // Sofía reacciona a la inauguración del restaurante
+    const sofia = TOWN_NPCS.find((n) => n.id === 'sofia')!;
+    expect(sofia).toBeDefined();
+    state.town.restaurantInaugurated = true;
+    state.town.playerX = sofia.col + 0.5;
+    state.town.playerY = sofia.row + 0.5;
+    expect(interactInTown(state).handled).toBe(true);
+    expect(state.activeDialogue?.speaker).toBe('Sofía');
+    expect(state.activeDialogue?.text).toContain('Restaurante Gourmet');
   });
 });

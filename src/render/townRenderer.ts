@@ -1,6 +1,6 @@
 import { TOWN_COLS, TOWN_ROWS, TOWN_TILE_SIZE } from '../simulation/constants';
 import { isRestaurantUnlocked } from '../simulation/engine';
-import type { GameState } from '../simulation/state';
+import type { GameState, PoliceOfficerState } from '../simulation/state';
 import {
   TOWN_BUILDINGS,
   TOWN_EMPTY_BUILDINGS,
@@ -8,6 +8,7 @@ import {
   TOWN_MAP,
   TOWN_NPCS,
   TOWN_SIGNS,
+  type TownNpcDef,
   getNearbyTownInteraction,
 } from '../simulation/town';
 import type { SpriteRegistry } from './spriteRegistry';
@@ -117,8 +118,14 @@ export class TownRenderer {
     ctx.fillStyle = '#92400E';
     ctx.fillRect(35 * ts, 15 * ts, 4 * ts, 5);
     ctx.fillRect(35 * ts, 18 * ts - 5, 4 * ts, 5);
-    // Camión grande de correo saliendo hacia el este sobre el puente
-    const truckX = 35.1 * ts + ((elapsedSec * 24) % (2.6 * ts));
+
+    // Clip estricto en la calzada/puente (cols 34..38, rows 15..17) para no invadir árboles vecinos
+    ctx.beginPath();
+    ctx.rect(34 * ts, 15 * ts, 5 * ts, 3 * ts);
+    ctx.clip();
+
+    // Camión de correo cruzando el puente con pausa natural entre pasadas
+    const truckX = 34 * ts + ((elapsedSec * 52) % (14 * ts)) - 2 * ts;
     const truckY = 16 * ts + 4;
     // Sombra
     ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
@@ -209,28 +216,54 @@ export class TownRenderer {
       this.drawSignpost(ctx, sign.col * ts, sign.row * ts, ts);
     }
 
-    // 3. NPCs (sin carteles permanentes)
-    for (const npc of TOWN_NPCS) {
-      const nx = npc.col * ts;
-      const ny = npc.row * ts;
-      const bobFrame = Math.floor(elapsedSec * 2 + npc.col) % 2;
-
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-      ctx.fillRect(nx + 12, ny + ts - 10, ts - 24, 5);
-
-      sprites.drawSprite(ctx, npc.spriteId, nx + 4, ny + 2, ts - 8, ts - 8, {
-        frame: bobFrame,
-      });
-
-      // Punto contextual discreto
-      if (npc.id === 'carlitos' && state.town.rawMushrooms > 0) {
-        this.drawAlertDot(ctx, nx + ts - 10, ny + 6, '#F59E0B');
-      }
+    // 3. Conos de visión policial (en el suelo, debajo de personajes)
+    for (const officer of state.town.officers) {
+      this.drawPoliceVisionCone(ctx, officer.x * ts, officer.y * ts, ts, officer);
     }
 
-    // 4. Player
+    // 4. NPCs (Carlitos + vecinos ambientales), jugador y oficiales ordenados por Y
     const px = state.town.playerX * ts;
     const py = state.town.playerY * ts;
+    const actors: Array<{ y: number; draw: () => void }> = [
+      ...TOWN_NPCS.filter((npc) => npc.id !== 'police').map((npc) => ({
+        y: (npc.row + 0.5) * ts,
+        draw: () => this.drawTownNpc(ctx, npc, ts, state, sprites, elapsedSec),
+      })),
+      {
+        y: py,
+        draw: () => this.drawPlayer(ctx, px, py, ts, state, sprites),
+      },
+      ...state.town.officers.map((officer) => ({
+        y: officer.y * ts,
+        draw: () => this.drawPoliceOfficer(ctx, officer, ts, sprites, elapsedSec),
+      })),
+    ];
+    actors.sort((a, b) => a.y - b.y);
+    for (const actor of actors) {
+      actor.draw();
+    }
+
+    // 5. Floating [E] interaction prompt
+    const nearby = getNearbyTownInteraction(state);
+    if (nearby) {
+      const rawIx = (nearby.col + 0.5) * ts;
+      const rawIy = nearby.row * ts - 16 + Math.sin(elapsedSec * 4) * 2;
+      const ix = Math.max(88, Math.min(worldW - 88, rawIx));
+      const iy = nearby.row <= 0 ? ts + 30 : Math.max(30, rawIy);
+      this.drawInteractionPrompt(ctx, ix, iy, nearby.label);
+    }
+
+    ctx.restore();
+  }
+
+  private drawPlayer(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    ts: number,
+    state: GameState,
+    sprites: SpriteRegistry,
+  ): void {
     const playerSize = ts - 6;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
@@ -248,17 +281,244 @@ export class TownRenderer {
         flipX: state.town.facing === 'left',
       },
     );
+  }
 
-    // 5. Floating [E] interaction prompt
-    const nearby = getNearbyTownInteraction(state);
-    if (nearby) {
-      const rawIx = (nearby.col + 0.5) * ts;
-      const rawIy = nearby.row * ts - 16 + Math.sin(elapsedSec * 4) * 2;
-      const ix = Math.max(88, Math.min(worldW - 88, rawIx));
-      const iy = nearby.row <= 0 ? ts + 30 : Math.max(30, rawIy);
-      this.drawInteractionPrompt(ctx, ix, iy, nearby.label);
+  private drawPoliceVisionCone(
+    ctx: CanvasRenderingContext2D,
+    ox: number,
+    oy: number,
+    ts: number,
+    officer: PoliceOfficerState,
+  ): void {
+    let baseAngle = Math.PI / 2;
+    if (officer.facing === 'right') baseAngle = 0;
+    else if (officer.facing === 'left') baseAngle = Math.PI;
+    else if (officer.facing === 'up') baseAngle = -Math.PI / 2;
+
+    const halfAngle = Math.PI / 5;
+    const radius = Math.max(1.5, officer.visionRange) * ts;
+
+    let fillColor = 'rgba(100, 116, 139, 0.14)';
+    let strokeColor = 'rgba(148, 163, 184, 0.30)';
+    if (officer.alertState === 'alert') {
+      fillColor = 'rgba(239, 68, 68, 0.22)';
+      strokeColor = 'rgba(239, 68, 68, 0.50)';
+    } else if (officer.alertState === 'investigate') {
+      fillColor = 'rgba(245, 158, 11, 0.18)';
+      strokeColor = 'rgba(245, 158, 11, 0.44)';
     }
 
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.arc(ox, oy, radius, baseAngle - halfAngle, baseAngle + halfAngle);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawPoliceOfficer(
+    ctx: CanvasRenderingContext2D,
+    officer: PoliceOfficerState,
+    ts: number,
+    sprites: SpriteRegistry,
+    elapsedSec: number,
+  ): void {
+    const ox = officer.x * ts;
+    const oy = officer.y * ts;
+    const size = ts - 6;
+    const isWaiting = officer.waitTimer > 0;
+    const bobOffset = isWaiting ? 0 : -Math.abs(Math.sin(officer.walkPhase * Math.PI * 0.5)) * 2.5;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(ox - size * 0.28, oy + size * 0.28, size * 0.56, 5);
+
+    sprites.drawSprite(
+      ctx,
+      'npc_police',
+      ox - size / 2,
+      oy - size * 0.62 + bobOffset,
+      size,
+      size,
+      {
+        frame: isWaiting ? 0 : Math.floor(officer.walkPhase),
+        flipX: officer.facing === 'left',
+      },
+    );
+
+    // Etiqueta del oficial bajo los pies para no tapar el badge de alerta
+    this.drawNameplate(
+      ctx,
+      ox,
+      Math.round(oy + size * 0.42),
+      officer.name,
+      officer.alertState === 'alert'
+        ? '#EF4444'
+        : officer.alertState === 'investigate'
+          ? '#F59E0B'
+          : '#475569',
+    );
+
+    if (officer.alertState !== 'patrol') {
+      const isAlert = officer.alertState === 'alert';
+      const badgePulse = Math.sin(elapsedSec * (isAlert ? 9 : 5)) * 1.5;
+      const bx = Math.round(ox);
+      const by = Math.round(oy - size * 0.72 + bobOffset + badgePulse);
+      const bw = 14;
+      const bh = 15;
+      ctx.save();
+      ctx.fillStyle = isAlert ? '#DC2626' : '#D97706';
+      ctx.fillRect(bx - bw / 2, by - bh, bw, bh);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bx - bw / 2, by - bh, bw, bh);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isAlert ? '!' : '?', bx, by - bh / 2 + 0.5);
+      ctx.restore();
+    }
+  }
+
+  private drawTownNpc(
+    ctx: CanvasRenderingContext2D,
+    npc: TownNpcDef,
+    ts: number,
+    state: GameState,
+    sprites: SpriteRegistry,
+    elapsedSec: number,
+  ): void {
+    const nx = npc.col * ts;
+    const ny = npc.row * ts;
+    const cx = nx + ts * 0.5;
+    const bobFrame = Math.floor(elapsedSec * 2 + npc.col + npc.row) % 2;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.fillRect(nx + 12, ny + ts - 10, ts - 24, 5);
+
+    if (npc.shirtColor || npc.hairColor) {
+      this.drawAmbientNpcSprite(ctx, nx + 4, ny + 2, ts - 8, npc, bobFrame);
+    } else {
+      sprites.drawSprite(ctx, npc.spriteId, nx + 4, ny + 2, ts - 8, ts - 8, {
+        frame: bobFrame,
+      });
+    }
+
+    if (npc.id === 'carlitos' && state.town.rawMushrooms > 0) {
+      this.drawAlertDot(ctx, nx + ts - 10, ny + 6, '#F59E0B');
+    }
+
+    this.drawNameplate(
+      ctx,
+      cx,
+      Math.round(ny + ts - 6),
+      npc.name,
+      npc.accentColor ?? '#475569',
+    );
+  }
+
+  private drawAmbientNpcSprite(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    size: number,
+    npc: TownNpcDef,
+    frame: number,
+  ): void {
+    const u = size / 16;
+    const bob = frame === 1 ? -1 : 0;
+    const shirt = npc.shirtColor ?? '#3B82F6';
+    const hair = npc.hairColor ?? '#1E293B';
+    const accent = npc.accentColor ?? '#1D4ED8';
+    const skin = npc.id === 'dona_marta' || npc.id === 'sofia' ? '#E8B88A' : '#D99B66';
+
+    const px = (gx: number, gy: number, gw: number, gh: number, color: string): void => {
+      ctx.fillStyle = color;
+      ctx.fillRect(
+        Math.round(x + gx * u),
+        Math.round(y + gy * u),
+        Math.max(1, Math.round(gw * u)),
+        Math.max(1, Math.round(gh * u)),
+      );
+    };
+
+    // Cabello / sombrero según personaje
+    if (npc.id === 'memo') {
+      // Gorra de domiciliario
+      px(4, 1 + bob, 8, 2, accent);
+      px(4, 3 + bob, 9, 1, shirt);
+    } else if (npc.id === 'dona_marta') {
+      // Moño arriba + cabello plateado
+      px(6, 1 + bob, 4, 2, hair);
+      px(4, 2 + bob, 8, 2, hair);
+    } else if (npc.id === 'don_fabio') {
+      // Sombrero clásico + canas laterales
+      px(5, 1 + bob, 6, 2, '#78350F');
+      px(3, 3 + bob, 10, 1, '#92400E');
+      px(4, 4 + bob, 1, 2, hair);
+      px(11, 4 + bob, 1, 2, hair);
+    } else if (npc.id === 'sofia') {
+      // Melena larga
+      px(4, 2 + bob, 8, 2, hair);
+      px(3, 4 + bob, 2, 5, hair);
+      px(11, 4 + bob, 2, 5, hair);
+    } else {
+      // Gorro / cabello estándar (El Flaco)
+      px(4, 2 + bob, 8, 2, accent);
+      px(4, 3 + bob, 8, 1, hair);
+    }
+
+    // Cabeza y ojos
+    px(5, 4 + bob, 6, 4, skin);
+    px(6, 5 + bob, 1, 1, '#0F172A');
+    px(9, 5 + bob, 1, 1, '#0F172A');
+    if (npc.id === 'don_fabio') {
+      px(6, 7 + bob, 4, 1, hair); // bigote
+    }
+
+    // Torso con shirtColor y detalle accentColor
+    px(4, 8 + bob, 8, 5, shirt);
+    px(6, 8 + bob, 4, 2, accent);
+    px(4, 12 + bob, 8, 1, accent);
+
+    // Brazos y manos
+    px(3, 8 + bob, 1, 3, shirt);
+    px(12, 8 + bob, 1, 3, shirt);
+    px(3, 11 + bob, 1, 1, skin);
+    px(12, 11 + bob, 1, 1, skin);
+
+    // Pantalón y zapatos
+    px(5, 13, 2, 2, '#334155');
+    px(9, 13, 2, 2, '#334155');
+    px(5, 15, 2, 1, '#0F172A');
+    px(9, 15, 2, 1, '#0F172A');
+  }
+
+  private drawNameplate(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    y: number,
+    label: string,
+    borderColor: string,
+  ): void {
+    ctx.save();
+    ctx.font = '700 9.5px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const labelW = Math.ceil(ctx.measureText(label).width) + 8;
+    const labelX = Math.round(cx - labelW / 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillRect(labelX, y, labelW, 13);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(labelX, y, labelW, 13);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(label, cx, y + 7);
     ctx.restore();
   }
 

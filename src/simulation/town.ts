@@ -1,5 +1,6 @@
 import type { SpriteId } from '../render/spriteRegistry';
 import {
+  TOWN_AMBIENT_NPCS,
   TOWN_COLS,
   TOWN_MAILBOX_DEFS,
   TOWN_ROWS,
@@ -10,10 +11,13 @@ import {
   discoverPollitoFarm,
   dispatchFromMailbox,
   isRestaurantUnlocked,
+  registerHouseVisit,
   registerOrderWithCarlitos,
+  sellOrPackFromHouse,
 } from './engine';
 export { buildNpcDialogue };
 import { enterInterior } from './interiors';
+import { computeCombinedProgressionEffects } from './webTree';
 import type {
   Direction,
   GameState,
@@ -63,12 +67,16 @@ export interface TownEmptyBuildingDef {
 }
 
 export interface TownNpcDef {
-  id: 'carlitos' | 'police';
+  id: string;
   name: string;
   role: string;
   col: number;
   row: number;
   spriteId: SpriteId;
+  shirtColor?: string;
+  hairColor?: string;
+  accentColor?: string;
+  ambientLines?: string[];
 }
 
 export interface TownSignDef {
@@ -226,15 +234,12 @@ export const TOWN_NPCS: TownNpcDef[] = [
     col: 21,
     row: 8,
     spriteId: 'char_carlitos',
+    accentColor: '#7C3AED',
   },
-  {
-    id: 'police',
-    name: 'Oficial Vargas',
-    role: 'Vigilancia local',
-    col: 21,
-    row: 14,
-    spriteId: 'npc_police',
-  },
+  ...TOWN_AMBIENT_NPCS.map((npc) => ({
+    ...npc,
+    ambientLines: [...npc.ambientLines],
+  })),
 ];
 
 function createTownMap(): TownTileKind[][] {
@@ -493,6 +498,15 @@ export function applyDialogueOption(
 
   state.activeDialogue = null;
 
+  if (opt.id === 'pack_publish') {
+    sellOrPackFromHouse(state, 'pack_publish');
+    return {};
+  }
+  if (opt.id === 'direct_sale') {
+    sellOrPackFromHouse(state, 'direct_sale');
+    return {};
+  }
+
   switch (opt.action) {
     case 'collect_pollito':
       collectFromPollito(state);
@@ -694,7 +708,7 @@ function buildTileInspectTarget(
         inspectCategory: 'flower',
         subtitle: 'Jardín urbano',
         description:
-          'Florecieron sospechosamente rápido desde que Pollito regaló compost sobrante al jardinero municipal.',
+          'Florecieron sospechosamente rápido desde que Polla Joven regaló compost sobrante al jardinero municipal.',
         spriteId: 'tile_grass',
       };
     case 'exit_gate':
@@ -763,6 +777,22 @@ export function getNearbyTownInteraction(state: GameState): TownInteractionTarge
           col: npc.col,
           row: npc.row,
           npcId: npc.id,
+        },
+      };
+    }
+  }
+  for (const officer of state.town.officers) {
+    const dist = Math.hypot(px - officer.x, py - officer.y);
+    if (dist <= maxNpcDist && (!bestNpc || dist < bestNpc.dist)) {
+      bestNpc = {
+        dist,
+        target: {
+          kind: 'npc',
+          id: `npc_${officer.id}`,
+          label: `Hablar: ${officer.name}`,
+          col: Math.floor(officer.x),
+          row: Math.floor(officer.y),
+          npcId: 'police',
         },
       };
     }
@@ -904,6 +934,9 @@ export function interactInTown(state: GameState): {
     }
 
     if (building.interiorKind) {
+      if (building.id === 'player_house') {
+        registerHouseVisit(state);
+      }
       enterInterior(state, building.interiorKind, null);
       return { handled: true, enteredInterior: building.interiorKind };
     }
@@ -935,4 +968,248 @@ export function interactInTown(state: GameState): {
   }
 
   return { handled: false };
+}
+
+const OFFICER_ALERT_ACCUM = new WeakMap<GameState, number>();
+
+const OFFICER_FACING_UNIT: Record<Direction, { x: number; y: number }> = {
+  up: { x: 0, y: -1 },
+  down: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
+};
+
+function canOfficerSeePlayer(
+  officerX: number,
+  officerY: number,
+  facing: Direction,
+  visionRange: number,
+  playerX: number,
+  playerY: number,
+): boolean {
+  const dx = playerX - officerX;
+  const dy = playerY - officerY;
+  const dist = Math.hypot(dx, dy);
+  if (dist > visionRange) return false;
+  if (dist <= 1.6) return true;
+  const f = OFFICER_FACING_UNIT[facing];
+  const dot = (dx / dist) * f.x + (dy / dist) * f.y;
+  return dot >= 0.35;
+}
+
+function getInvestigateTarget(state: GameState): {
+  x: number;
+  y: number;
+  mailboxId: string | null;
+} {
+  let hottest = state.town.mailboxes[0] ?? null;
+  for (const mb of state.town.mailboxes) {
+    if (!hottest || mb.heat > hottest.heat) {
+      hottest = mb;
+    }
+  }
+
+  if (state.town.houseHeat >= 50 && (!hottest || state.town.houseHeat >= hottest.heat)) {
+    return { x: 7.5, y: 8.5, mailboxId: null };
+  }
+
+  if (hottest && hottest.heat >= 30) {
+    const offsets: ReadonlyArray<[number, number]> = [
+      [0, 1],
+      [0, -1],
+      [1, 0],
+      [-1, 0],
+    ];
+    for (const [dc, dr] of offsets) {
+      const nc = hottest.col + dc;
+      const nr = hottest.row + dr;
+      if (isTownTileWalkable(nc, nr)) {
+        return { x: nc + 0.5, y: nr + 0.5, mailboxId: hottest.id };
+      }
+    }
+  }
+
+  return { x: 17.5, y: 16.5, mailboxId: null };
+}
+
+function stepOfficerToward(
+  officer: GameState['town']['officers'][number],
+  tx: number,
+  ty: number,
+  maxStep: number,
+  dt: number,
+  allowAxisSlide: boolean,
+): { moved: boolean; arrived: boolean } {
+  const dx = tx - officer.x;
+  const dy = ty - officer.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= 0.08) {
+    officer.x = tx;
+    officer.y = ty;
+    return { moved: false, arrived: true };
+  }
+
+  const step = Math.min(maxStep, dist);
+  const vx = (dx / dist) * step;
+  const vy = (dy / dist) * step;
+  officer.facing = directionFromVector(dx, dy, officer.facing);
+
+  if (!allowAxisSlide) {
+    officer.x += vx;
+    officer.y += vy;
+    officer.walkPhase = (officer.walkPhase + dt * 6) % 4;
+    return { moved: true, arrived: false };
+  }
+
+  let moved = false;
+  const nextX = officer.x + vx;
+  if (isTownTileWalkable(Math.floor(nextX), Math.floor(officer.y))) {
+    officer.x = nextX;
+    moved = true;
+  }
+  const nextY = officer.y + vy;
+  if (isTownTileWalkable(Math.floor(officer.x), Math.floor(nextY))) {
+    officer.y = nextY;
+    moved = true;
+  }
+  if (moved) {
+    officer.walkPhase = (officer.walkPhase + dt * 6) % 4;
+  }
+  return { moved, arrived: false };
+}
+
+/**
+ * Actualiza el patrullaje dinámico, investigación y detección de los oficiales en el pueblo.
+ */
+export function updateTownPolice(state: GameState, dt: number): void {
+  if (dt <= 0 || state.paused || state.town.officers.length === 0) {
+    return;
+  }
+
+  const carryingCargo = state.town.rawMushrooms > 0 || state.town.registeredOrders > 0;
+  const playerSuspicious = carryingCargo || state.town.suspicion >= 60;
+  const shouldInvestigate = state.town.houseHeat >= 50 || state.town.suspicion >= 55;
+  const invTarget = shouldInvestigate ? getInvestigateTarget(state) : null;
+
+  let remaining = dt;
+  let anySpottedThisCall = false;
+  let accum = OFFICER_ALERT_ACCUM.get(state) ?? 0;
+
+  while (remaining > 1e-6) {
+    const stepDt = Math.min(0.1, remaining);
+    remaining -= stepDt;
+    let spottedInStep = false;
+
+    for (const officer of state.town.officers) {
+      const spotted =
+        playerSuspicious &&
+        canOfficerSeePlayer(
+          officer.x,
+          officer.y,
+          officer.facing,
+          officer.visionRange,
+          state.town.playerX,
+          state.town.playerY,
+        );
+
+      if (spotted) {
+        spottedInStep = true;
+        anySpottedThisCall = true;
+        officer.alertState = 'alert';
+        officer.facing = directionFromVector(
+          state.town.playerX - officer.x,
+          state.town.playerY - officer.y,
+          officer.facing,
+        );
+        const distToPlayer = Math.hypot(
+          state.town.playerX - officer.x,
+          state.town.playerY - officer.y,
+        );
+        if (distToPlayer > 1.25) {
+          stepOfficerToward(
+            officer,
+            state.town.playerX,
+            state.town.playerY,
+            officer.speed * 0.9 * stepDt,
+            stepDt,
+            true,
+          );
+        }
+        continue;
+      }
+
+      if (officer.waitTimer > 0) {
+        officer.waitTimer = Math.max(0, officer.waitTimer - stepDt);
+        officer.alertState = shouldInvestigate ? 'investigate' : 'patrol';
+        continue;
+      }
+
+      if (invTarget) {
+        officer.alertState = 'investigate';
+        officer.targetMailboxId = invTarget.mailboxId;
+        const distToInv = Math.hypot(invTarget.x - officer.x, invTarget.y - officer.y);
+        if (distToInv <= 0.4) {
+          officer.waitTimer = 1.0;
+          continue;
+        }
+        const res = stepOfficerToward(
+          officer,
+          invTarget.x,
+          invTarget.y,
+          officer.speed * 1.1 * stepDt,
+          stepDt,
+          true,
+        );
+        if (res.moved) {
+          continue;
+        }
+      } else {
+        officer.alertState = 'patrol';
+        officer.targetMailboxId = null;
+      }
+
+      if (officer.waypoints.length === 0) continue;
+      let wp = officer.waypoints[officer.waypointIdx % officer.waypoints.length];
+      let res = stepOfficerToward(
+        officer,
+        wp.col + 0.5,
+        wp.row + 0.5,
+        officer.speed * stepDt,
+        stepDt,
+        false,
+      );
+      if (res.arrived && !res.moved && officer.waypoints.length > 1) {
+        officer.waypointIdx = (officer.waypointIdx + 1) % officer.waypoints.length;
+        wp = officer.waypoints[officer.waypointIdx];
+        res = stepOfficerToward(
+          officer,
+          wp.col + 0.5,
+          wp.row + 0.5,
+          officer.speed * stepDt,
+          stepDt,
+          false,
+        );
+      }
+      if (res.arrived && res.moved) {
+        officer.waypointIdx = (officer.waypointIdx + 1) % officer.waypoints.length;
+        officer.waitTimer = 0.35;
+      }
+    }
+
+    if (spottedInStep) {
+      accum += stepDt;
+      while (accum >= 1.0) {
+        accum -= 1.0;
+        const effects = computeCombinedProgressionEffects(
+          state.unlockedWebNodes,
+          state.unlockedLogisticsNodes,
+        );
+        const baseGain = carryingCargo ? 3 : 2;
+        const gain = Math.max(1, Math.round(baseGain * (1 - effects.suspicionReduction)));
+        state.town.suspicion = Math.min(100, Math.max(0, state.town.suspicion + gain));
+      }
+    }
+  }
+
+  OFFICER_ALERT_ACCUM.set(state, anySpottedThisCall ? accum : 0);
 }

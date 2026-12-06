@@ -8,8 +8,14 @@ import {
 import {
   WEB_DAG_NODES,
   canUnlockWebNode,
+  computeCombinedProgressionEffects,
   computeWebEffects,
 } from '../../src/simulation/webTree';
+import {
+  LOGISTICS_DAG_NODES,
+  canUnlockLogisticsNode,
+  computeLogisticsEffects,
+} from '../../src/simulation/logisticsTree';
 
 function makeNode(
   id: string,
@@ -28,7 +34,7 @@ function makeNode(
 }
 
 describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
-  it('valida WEB_DAG_NODES como un DAG acíclico de 24 nodos en 4 ramas con orden topológico válido', () => {
+  it('valida WEB_DAG_NODES como un DAG acíclico de 18 nodos en 3 ramas con orden topológico válido', () => {
     const result = validateDag(WEB_DAG_NODES);
 
     expect(result.isDag).toBe(true);
@@ -36,18 +42,16 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
     expect(result.cycleNodeIds).toEqual([]);
     expect(result.missingPrerequisites).toEqual([]);
     expect(result.duplicateIds).toEqual([]);
-    expect(result.topoOrder).toHaveLength(24);
-    expect(new Set(result.topoOrder).size).toBe(24);
+    expect(result.topoOrder).toHaveLength(18);
+    expect(new Set(result.topoOrder).size).toBe(18);
 
     const branches = new Set(WEB_DAG_NODES.map((n) => n.branch));
     expect(branches).toEqual(
-      new Set(['dark_clearnet', 'cripto_lavado', 'opsec_anon', 'logistica_red']),
+      new Set(['dark_clearnet', 'cripto_lavado', 'opsec_anon']),
     );
     for (const branch of branches) {
       expect(WEB_DAG_NODES.filter((n) => n.branch === branch)).toHaveLength(6);
     }
-    expect(WEB_DAG_NODES.find((n) => n.id === 'prov_pollito')?.branch).toBe('logistica_red');
-    expect(WEB_DAG_NODES.find((n) => n.id === 'prov_pollito')?.tier).toBe(1);
 
     const pos = new Map<string, number>();
     result.topoOrder.forEach((id, index) => pos.set(id, index));
@@ -220,17 +224,17 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
       suspicionReduction: 0,
     });
 
-    // Con todas las 24 mejoras de WEB_DAG_NODES desbloqueadas
+    // Con todas las 18 mejoras de WEB_DAG_NODES desbloqueadas
     const allIds = WEB_DAG_NODES.map((n) => n.id);
     const fullEffects = computeWebEffects(allIds);
-    expect(fullEffects.priceBonus).toBeCloseTo(34, 6);
-    expect(fullEffects.shippingDiscountPct).toBeCloseTo(0.58, 6);
+    expect(fullEffects.priceBonus).toBeCloseTo(30.5, 6);
+    expect(fullEffects.shippingDiscountPct).toBeCloseTo(0.19, 6);
     expect(fullEffects.shippingDiscountPct).toBeLessThanOrEqual(0.65);
-    expect(fullEffects.qualityRetentionBonus).toBeCloseTo(29, 6);
+    expect(fullEffects.qualityRetentionBonus).toBeCloseTo(6, 6);
     expect(fullEffects.reputationGainBonus).toBeCloseTo(0.7, 6);
     expect(fullEffects.complaintDampening).toBeCloseTo(0.6, 6);
     expect(fullEffects.complaintDampening).toBeLessThanOrEqual(0.75);
-    expect(fullEffects.flowCapacityBonus).toBe(16);
+    expect(fullEffects.flowCapacityBonus).toBe(0);
     expect(fullEffects.demandBonus).toBe(18);
     expect(fullEffects.suspicionReduction).toBeCloseTo(0.6, 6); // clamped a <= 0.6
 
@@ -238,11 +242,11 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
     WEB_DAG_NODES.push({
       id: '__test_clamp_over__',
       label: 'Test Over Clamp',
-      branch: 'logistica_red',
+      branch: 'dark_clearnet',
       tier: 3,
       cost: 1,
       prerequisites: [],
-      effects: { shippingDiscountPct: 0.5, complaintDampening: 0.9, suspicionReduction: 0.9 },
+      effects: { shippingDiscountPct: 0.6, complaintDampening: 0.9, suspicionReduction: 0.9 },
       description: 'Temporal para verificar límites',
       iconCode: 'TST',
       colSlot: 2,
@@ -278,5 +282,94 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
     } finally {
       WEB_DAG_NODES.pop();
     }
+  });
+});
+
+describe('DAG & Árbol de Logística (LOGISTICS_DAG_NODES)', () => {
+  it('valida LOGISTICS_DAG_NODES como un DAG acíclico de 15 nodos en 3 ramas con orden topológico válido', () => {
+    const result = validateDag(LOGISTICS_DAG_NODES);
+
+    expect(result.isDag).toBe(true);
+    expect(result.hasCycle).toBe(false);
+    expect(result.cycleNodeIds).toEqual([]);
+    expect(result.missingPrerequisites).toEqual([]);
+    expect(result.duplicateIds).toEqual([]);
+    expect(result.topoOrder).toHaveLength(15);
+    expect(new Set(result.topoOrder).size).toBe(15);
+
+    const branches = new Set(LOGISTICS_DAG_NODES.map((n) => n.branch));
+    expect(branches).toEqual(new Set(['rutas_infra', 'biomas_zonas', 'flota_flujo']));
+    for (const branch of branches) {
+      expect(LOGISTICS_DAG_NODES.filter((n) => n.branch === branch)).toHaveLength(5);
+    }
+    expect(LOGISTICS_DAG_NODES.find((n) => n.id === 'prov_pollito')?.branch).toBe('biomas_zonas');
+    expect(LOGISTICS_DAG_NODES.find((n) => n.id === 'prov_pollito')?.tier).toBe(1);
+
+    const pos = new Map<string, number>();
+    result.topoOrder.forEach((id, idx) => pos.set(id, idx));
+    for (const node of LOGISTICS_DAG_NODES) {
+      const nodePos = pos.get(node.id);
+      expect(nodePos).toBeDefined();
+      for (const prereq of node.prerequisites) {
+        expect(pos.get(prereq)!).toBeLessThan(nodePos!);
+      }
+    }
+  });
+
+  it('evalúa canUnlockLogisticsNode y agrega efectos de computeLogisticsEffects y computeCombinedProgressionEffects', () => {
+    // Prerrequisito faltante en rama cruzada (log_drones_ruta requiere log_carreteras y log_drones)
+    const blocked = canUnlockLogisticsNode(['log_carreteras'], 'log_drones_ruta', 1000);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.missingPrerequisites).toEqual(['log_drones']);
+
+    // Presupuesto insuficiente
+    const lowBudget = canUnlockLogisticsNode(['log_ruteo'], 'log_carreteras', 89);
+    expect(lowBudget.ok).toBe(false);
+    expect(lowBudget.reason).toContain('Presupuesto insuficiente');
+
+    // Desbloqueo válido
+    expect(canUnlockLogisticsNode(['log_ruteo'], 'log_carreteras', 90)).toEqual({
+      ok: true,
+      missingPrerequisites: [],
+    });
+
+    expect(computeLogisticsEffects([])).toEqual({
+      unlockRoad: false,
+      unlockBridge: false,
+      unlockDrone: false,
+      repairDiscountPct: 0,
+      shippingDiscountPct: 0,
+      biomeWearReductionPct: 0,
+      zoneValueBonusPct: 0,
+      zoneDiscoveryTier: 0,
+      qualityRetentionBonus: 0,
+      flowCapacityBonus: 0,
+      priceBonus: 0,
+    });
+
+    const allLogIds = LOGISTICS_DAG_NODES.map((n) => n.id);
+    const fullLog = computeLogisticsEffects(allLogIds);
+    expect(fullLog.unlockRoad).toBe(true);
+    expect(fullLog.unlockBridge).toBe(true);
+    expect(fullLog.unlockDrone).toBe(true);
+    expect(fullLog.repairDiscountPct).toBeCloseTo(0.4, 6);
+    expect(fullLog.shippingDiscountPct).toBeCloseTo(0.55, 6);
+    expect(fullLog.biomeWearReductionPct).toBeCloseTo(0.65, 6);
+    expect(fullLog.zoneValueBonusPct).toBeCloseTo(0.3, 6);
+    expect(fullLog.zoneDiscoveryTier).toBe(1);
+    expect(fullLog.qualityRetentionBonus).toBe(33);
+    expect(fullLog.flowCapacityBonus).toBe(21);
+    expect(fullLog.priceBonus).toBeCloseTo(3.5, 6);
+
+    const combined = computeCombinedProgressionEffects(
+      WEB_DAG_NODES.map((n) => n.id),
+      allLogIds,
+    );
+    expect(combined.priceBonus).toBeCloseTo(34, 6);
+    expect(combined.shippingDiscountPct).toBeCloseTo(0.65, 6); // clamped <= 0.65
+    expect(combined.qualityRetentionBonus).toBe(39);
+    expect(combined.flowCapacityBonus).toBe(21);
+    expect(combined.unlockRoad).toBe(true);
+    expect(combined.unlockDrone).toBe(true);
   });
 });

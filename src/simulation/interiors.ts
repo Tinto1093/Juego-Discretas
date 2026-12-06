@@ -42,7 +42,59 @@ export type InteriorPropVisual =
   | 'board'
   | 'crate'
   | 'bucket'
-  | 'scale';
+  | 'scale'
+  | 'cow'
+  | 'well'
+  | 'compost'
+  | 'mushroom_bed'
+  | 'table';
+
+export type FarmTileKind =
+  | 'grass'
+  | 'dirt_path'
+  | 'barn_floor'
+  | 'barn_wall'
+  | 'fence'
+  | 'corral_mud'
+  | 'shade_cloth'
+  | 'water_well'
+  | 'exit';
+
+export const POLLITO_FARM_COLS = 14;
+export const POLLITO_FARM_ROWS = 9;
+export const POLLITO_FARM_EXIT_TILES: ReadonlyArray<{ col: number; row: number }> = [
+  { col: 6, row: 8 },
+  { col: 7, row: 8 },
+];
+
+const FARM_CHAR_TO_TILE: Record<string, FarmTileKind> = {
+  F: 'fence',
+  B: 'barn_wall',
+  b: 'barn_floor',
+  s: 'shade_cloth',
+  m: 'corral_mud',
+  '.': 'dirt_path',
+  g: 'grass',
+  w: 'water_well',
+  E: 'exit',
+};
+
+const POLLITO_FARM_TEMPLATE: readonly string[] = [
+  'FFFFFFFFFFFFFF',
+  'FBBBBBssssFmmF',
+  'FBbbbBssssFmmF',
+  'FBbbbBssssFmmF',
+  'FBBbBB....mmmF',
+  'Fg........FFFF',
+  'Fggggg....wggF',
+  'Fggggg..gggggF',
+  'FFFFFFEEFFFFFF',
+];
+
+export const POLLITO_FARM_MAP: ReadonlyArray<ReadonlyArray<FarmTileKind>> =
+  POLLITO_FARM_TEMPLATE.map((rowStr) =>
+    Array.from(rowStr, (ch) => FARM_CHAR_TO_TILE[ch] ?? 'grass'),
+  );
 
 export interface InteriorStation {
   id: string;
@@ -68,6 +120,10 @@ export interface InteriorRoomDef {
   subtitle: string;
   floorColor: string;
   wallColor: string;
+  cols: number;
+  rows: number;
+  exitTiles: ReadonlyArray<{ col: number; row: number }>;
+  tileMap?: ReadonlyArray<ReadonlyArray<FarmTileKind>>;
   stations: InteriorStation[];
 }
 
@@ -76,7 +132,45 @@ export const INTERIOR_EXIT_TILES: ReadonlyArray<{ col: number; row: number }> = 
   { col: 5, row: 6 },
 ];
 
-export function isInteriorTileWalkable(col: number, row: number): boolean {
+export function getInteriorDimensions(kind: InteriorKind): {
+  cols: number;
+  rows: number;
+  exitTiles: ReadonlyArray<{ col: number; row: number }>;
+} {
+  if (kind === 'pollito_farm') {
+    return {
+      cols: POLLITO_FARM_COLS,
+      rows: POLLITO_FARM_ROWS,
+      exitTiles: POLLITO_FARM_EXIT_TILES,
+    };
+  }
+  return {
+    cols: INTERIOR_COLS,
+    rows: INTERIOR_ROWS,
+    exitTiles: INTERIOR_EXIT_TILES,
+  };
+}
+
+export function isInteriorTileWalkable(
+  col: number,
+  row: number,
+  kind?: InteriorKind,
+): boolean {
+  if (kind === 'pollito_farm') {
+    if (col < 0 || row < 0 || col >= POLLITO_FARM_COLS || row >= POLLITO_FARM_ROWS) {
+      return false;
+    }
+    const tile = POLLITO_FARM_MAP[row][col];
+    return (
+      tile === 'grass' ||
+      tile === 'dirt_path' ||
+      tile === 'barn_floor' ||
+      tile === 'corral_mud' ||
+      tile === 'shade_cloth' ||
+      tile === 'exit'
+    );
+  }
+
   if (col < 0 || row < 0 || col >= INTERIOR_COLS || row >= INTERIOR_ROWS) {
     return false;
   }
@@ -110,7 +204,7 @@ export function enterNodeEnvironment(state: GameState, nodeId: NodeId): boolean 
   if (node.id === POLLITO_NODE_ID && state.tutorialStep === 'visit_pollito') {
     state.tutorialStep = 'connect_network';
     state.statusMessage =
-      'Llegaste a Finca de Pollito. Habla con Pollito o regresa al Mapa [Tab] para conectar la red.';
+      'Llegaste a Finca de Polla Joven. Habla con Polla Joven o pulsa [M] para volver al Mapa y conectar la red.';
   }
   return true;
 }
@@ -130,13 +224,18 @@ export function enterInterior(
     state.currentNodeId = nodeId;
   }
 
+  const spawn =
+    kind === 'pollito_farm'
+      ? { playerX: 7.0, playerY: 7.2 }
+      : { playerX: 4.5, playerY: 5.2 };
+
   state.viewMode = 'interior';
   state.interior = {
     kind,
     nodeId,
     returnView,
-    playerX: 4.5,
-    playerY: 5.2,
+    playerX: spawn.playerX,
+    playerY: spawn.playerY,
     facing: 'up',
     walkPhase: 0,
     isMoving: false,
@@ -161,18 +260,24 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
   const nodeLabel = node ? `${NODE_SPECS[node.kind].name} (${node.label})` : NODE_SPECS[kind as keyof typeof NODE_SPECS]?.name ?? 'Instalación';
 
   switch (kind) {
-    case 'player_house':
+    case 'player_house': {
+      const hasCargo = state.town.rawMushrooms > 0 || state.town.registeredOrders > 0;
       return {
         kind,
         title: 'Tu Casa',
         subtitle: 'Centro de notas y reputación del emprendimiento',
         floorColor: '#EADBC8',
         wallColor: '#6B4F3B',
+        cols: INTERIOR_COLS,
+        rows: INTERIOR_ROWS,
+        exitTiles: INTERIOR_EXIT_TILES,
         stations: [
           {
             id: 'desk',
             label: 'Escritorio / Notas',
-            sublabel: `Rep ${state.reputation.toFixed(1)}★ · Presupuesto $${state.budget}`,
+            sublabel: hasCargo
+              ? `Empacar/vender (${state.town.rawMushrooms} crudos · ${state.town.registeredOrders} web) · Calor ${state.town.houseHeat}%`
+              : `Rep ${state.reputation.toFixed(1)}★ · Presupuesto $${state.budget}`,
             col: 4,
             row: 2,
             action: 'inspect_desk',
@@ -219,6 +324,7 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
           },
         ],
       };
+    }
 
     case 'carlitos_house':
       return {
@@ -227,6 +333,9 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
         subtitle: 'Desarrollo web, registro de pedidos y árbol DAG',
         floorColor: '#DCE4EE',
         wallColor: '#334155',
+        cols: INTERIOR_COLS,
+        rows: INTERIOR_ROWS,
+        exitTiles: INTERIOR_EXIT_TILES,
         stations: [
           {
             id: 'carlitos_npc',
@@ -299,6 +408,9 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
         subtitle: `Sospecha en buzones: ${state.town.suspicion}%`,
         floorColor: '#E5DDD0',
         wallColor: '#1E3A5F',
+        cols: INTERIOR_COLS,
+        rows: INTERIOR_ROWS,
+        exitTiles: INTERIOR_EXIT_TILES,
         stations: [
           {
             id: 'post_counter',
@@ -367,16 +479,20 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
 
       return {
         kind,
-        title: 'Finca de Pollito (Proveedor)',
+        title: 'Finca de Polla Joven (Proveedor)',
         subtitle: 'Bosque Oeste · Hongo Caquita (30% cal. · +2 cap. salida)',
-        floorColor: '#DFD8C4',
+        floorColor: '#86B668',
         wallColor: '#5C4028',
+        cols: POLLITO_FARM_COLS,
+        rows: POLLITO_FARM_ROWS,
+        exitTiles: POLLITO_FARM_EXIT_TILES,
+        tileMap: POLLITO_FARM_MAP,
         stations: [
           {
             id: 'pollito_npc',
-            label: 'Pollito (Cosechar)',
+            label: 'Polla Joven (Cosechar)',
             sublabel: `+4 hongos frescos (${POLLITO_BASE_QUALITY}%)`,
-            col: 2,
+            col: 7,
             row: 2,
             action: 'collect_pollito',
             accentColor: '#2D7D5B',
@@ -384,9 +500,9 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
           },
           {
             id: 'station_quality',
-            label: 'Potrero / Sustrato',
+            label: 'Sustrato / Calidad',
             sublabel: qualitySub,
-            col: 5,
+            col: 6,
             row: 2,
             action: 'upgrade_quality',
             accentColor: '#CA8A04',
@@ -394,38 +510,103 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
           },
           {
             id: 'station_capacity',
-            label: 'Bodega de Despacho',
+            label: 'Granero / Despacho',
             sublabel: capSub,
-            col: 7,
+            col: 4,
             row: 2,
             action: 'upgrade_capacity',
             accentColor: '#2563EB',
           },
           {
+            id: 'prop_selection_table',
+            label: 'Mesa Selección',
+            sublabel: 'Clasificación de lote',
+            col: 2,
+            row: 2,
+            action: 'inspect_prop',
+            accentColor: '#92400E',
+            propVisual: 'table',
+            subtitle: 'Galpón de Madera · Finca de Polla Joven',
+            description:
+              'Mesa de madera cepillada bajo techo: aquí separan los sombreros frescos de Caquita antes de pasar a secado.',
+          },
+          {
+            id: 'prop_mushroom_beds',
+            label: 'Camas Polisombra',
+            sublabel: 'Cultivo húmedo',
+            col: 9,
+            row: 2,
+            action: 'inspect_prop',
+            accentColor: '#15803D',
+            propVisual: 'mushroom_bed',
+            subtitle: 'Polisombra · Finca de Polla Joven',
+            description:
+              'Camas elevadas bajo polisombra negra para mantener humedad constante. Polla Joven jura que es "vivero de helechos".',
+          },
+          {
+            id: 'prop_cows',
+            label: 'Vacas del Corral',
+            sublabel: 'Estiércol orgánico',
+            col: 11,
+            row: 2,
+            action: 'inspect_prop',
+            accentColor: '#78350F',
+            propVisual: 'cow',
+            subtitle: 'Corral Cercado · Finca de Polla Joven',
+            description:
+              'Dos vacas tranquilas rumiando pasto. Gracias a su "aporte orgánico diario", la variedad Caquita nunca falla.',
+          },
+          {
             id: 'prop_bucket',
             label: 'Balde Abono',
             sublabel: 'Fórmula secreta',
-            col: 1,
-            row: 1,
+            col: 12,
+            row: 3,
             action: 'inspect_prop',
             accentColor: '#4D7C0F',
             propVisual: 'bucket',
-            subtitle: 'Finca de Pollito',
+            subtitle: 'Corral Cercado · Finca de Polla Joven',
             description:
-              'La mezcla orgánica de Pollito. Huele a establo concentrado, pero los hongos brotan en tiempo récord.',
+              'Estiércol orgánico curado al sol. Huele a potrero concentrado, pero los hongos brotan en tiempo récord.',
+          },
+          {
+            id: 'prop_compost',
+            label: 'Compostera',
+            sublabel: 'Fermentación sustrato',
+            col: 2,
+            row: 6,
+            action: 'inspect_prop',
+            accentColor: '#3F6212',
+            propVisual: 'compost',
+            subtitle: 'Patio Oeste · Finca de Polla Joven',
+            description:
+              'Cajón de madera con cascarilla de arroz y sustrato húmedo en reposo para las camas nuevas.',
           },
           {
             id: 'prop_crate_farm',
             label: 'Cajas Tomate',
             sublabel: 'Camuflaje rural',
-            col: 8,
-            row: 3,
+            col: 4,
+            row: 6,
             action: 'inspect_prop',
             accentColor: '#92400E',
             propVisual: 'crate',
-            subtitle: 'Finca de Pollito',
+            subtitle: 'Finca de Polla Joven',
             description:
               'Guacales estampados con "Tomates Orgánicos del Valle" para pasar cualquier retén sin preguntas.',
+          },
+          {
+            id: 'prop_well',
+            label: 'Pozo de Agua',
+            sublabel: 'Riego del cultivo',
+            col: 10,
+            row: 6,
+            action: 'inspect_prop',
+            accentColor: '#0284C7',
+            propVisual: 'well',
+            subtitle: 'Patio Este · Finca de Polla Joven',
+            description:
+              'Pozo de piedra con agua fría de manantial para rociar las camas bajo polisombra sin cloro.',
           },
         ],
       };
@@ -460,6 +641,9 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
         subtitle,
         floorColor: '#E2E4E0',
         wallColor: '#2F3E46',
+        cols: INTERIOR_COLS,
+        rows: INTERIOR_ROWS,
+        exitTiles: INTERIOR_EXIT_TILES,
         stations: [
           {
             id: 'station_quality',
@@ -546,6 +730,9 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
         subtitle: 'Sala de entrega y control de vitrina',
         floorColor: '#EFE6DD',
         wallColor: '#7F1D1D',
+        cols: INTERIOR_COLS,
+        rows: INTERIOR_ROWS,
+        exitTiles: INTERIOR_EXIT_TILES,
         stations: [
           {
             id: 'station_quality',
@@ -611,7 +798,7 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
   }
 }
 
-function canOccupyInteriorPos(x: number, y: number): boolean {
+function canOccupyInteriorPos(x: number, y: number, kind?: InteriorKind): boolean {
   const halfW = 0.28;
   const halfH = 0.28;
   const minCol = Math.floor(x - halfW);
@@ -621,7 +808,7 @@ function canOccupyInteriorPos(x: number, y: number): boolean {
 
   for (let r = minRow; r <= maxRow; r++) {
     for (let c = minCol; c <= maxCol; c++) {
-      if (!isInteriorTileWalkable(c, r)) {
+      if (!isInteriorTileWalkable(c, r, kind)) {
         return false;
       }
     }
@@ -664,13 +851,13 @@ export function moveInteriorPlayer(
 
   let moved = false;
   const nextX = interior.playerX + stepX;
-  if (canOccupyInteriorPos(nextX, interior.playerY)) {
+  if (canOccupyInteriorPos(nextX, interior.playerY, interior.kind)) {
     interior.playerX = nextX;
     moved = true;
   }
 
   const nextY = interior.playerY + stepY;
-  if (canOccupyInteriorPos(interior.playerX, nextY)) {
+  if (canOccupyInteriorPos(interior.playerX, nextY, interior.kind)) {
     interior.playerY = nextY;
     moved = true;
   }
@@ -680,7 +867,15 @@ export function moveInteriorPlayer(
     interior.walkPhase = (interior.walkPhase + dtSeconds * 8) % 4;
   }
 
-  if (interior.playerY >= 5.78 && interior.playerX >= 3.9 && interior.playerX <= 6.1) {
+  const dims = getInteriorDimensions(interior.kind);
+  const exitThresholdY = dims.rows - 1.22;
+  const minExitCol = Math.min(...dims.exitTiles.map((t) => t.col));
+  const maxExitCol = Math.max(...dims.exitTiles.map((t) => t.col));
+  if (
+    interior.playerY >= exitThresholdY &&
+    interior.playerX >= minExitCol - 0.1 &&
+    interior.playerX <= maxExitCol + 1.1
+  ) {
     exitInterior(state);
     return { exited: true };
   }
@@ -718,14 +913,18 @@ export function getNearbyInteriorStation(state: GameState): InteriorStation | nu
   if (bestFunctional) return bestFunctional.station;
 
   // Exit mat prompt if standing right by the exit
-  const exitDist = Math.hypot(px - 5.0, py - 6.0);
+  const firstExit = room.exitTiles[0] ?? { col: 4, row: 6 };
+  const lastExit = room.exitTiles[room.exitTiles.length - 1] ?? firstExit;
+  const exitCenterX = (firstExit.col + lastExit.col + 1) / 2;
+  const exitCenterY = firstExit.row;
+  const exitDist = Math.hypot(px - exitCenterX, py - exitCenterY);
   if (exitDist <= 1.25) {
     return {
       id: 'exit_mat',
       label: 'Salir',
       sublabel: 'Volver afuera [Esc]',
-      col: 4,
-      row: 6,
+      col: firstExit.col,
+      row: firstExit.row,
       action: 'exit',
       accentColor: '#475569',
     };
@@ -756,7 +955,7 @@ export function interactInInterior(state: GameState): {
       state.statusMessage =
         state.town.rawMushrooms > 0
           ? `Llevas ${state.town.rawMushrooms} hongos frescos (${state.town.rawQuality}% calidad). Regístralos con Carlitos.`
-          : 'La cesta está lista. Habla con Pollito para recoger un lote fresco.';
+          : 'La cesta está lista. Habla con Polla Joven para recoger un lote fresco.';
       return { handled: true };
 
     case 'register_carlitos':
@@ -773,7 +972,38 @@ export function interactInInterior(state: GameState): {
       return { handled: true };
 
     case 'inspect_desk': {
-      const text = `Notas: Reputación ${state.reputation.toFixed(1)}★ (meta restaurante: 4.0★) · Lotes despachados: ${state.town.manualDispatches}.`;
+      const hasRaw = state.town.rawMushrooms > 0;
+      const hasReg = state.town.registeredOrders > 0;
+      if (hasRaw || hasReg) {
+        const options: NonNullable<GameState['activeDialogue']>['options'] = [];
+        if (hasRaw) {
+          options.push({
+            id: 'pack_publish',
+            label: `Empacar y publicar (${state.town.rawMushrooms} crudos)`,
+            action: 'register_carlitos',
+          });
+        }
+        options.push({
+          id: 'direct_sale',
+          label: `Venta directa desde casa (${state.town.rawMushrooms + state.town.registeredOrders} uds, +calor)`,
+          action: 'register_carlitos',
+        });
+        options.push({ id: 'close', label: 'Cerrar', action: 'close' });
+
+        const text = `Escritorio operativo: llevas ${state.town.rawMushrooms} hongos crudos y ${state.town.registeredOrders} pedidos web. Calor de casa: ${state.town.houseHeat}%.`;
+        state.statusMessage = text;
+        state.activeDialogue = {
+          npcId: 'inspect',
+          speaker: 'Escritorio / Operaciones',
+          subtitle: 'Tu Casa',
+          spriteId: 'node_house',
+          text,
+          options,
+        };
+        return { handled: true };
+      }
+
+      const text = `Notas: Reputación ${state.reputation.toFixed(1)}★ (meta restaurante: 4.0★) · Lotes despachados: ${state.town.manualDispatches} · Calor casa: ${state.town.houseHeat}%.`;
       state.statusMessage = text;
       state.activeDialogue = {
         npcId: 'inspect',

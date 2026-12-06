@@ -6,8 +6,10 @@ import {
   type EdgeId,
   type EdgeKind,
   type NodeId,
+  type TerrainType,
 } from '../core/graph';
 import {
+  AUTO_MARKET_BASE_DRAIN,
   BASE_SALE_PRICE,
   DRYER_BASE_QUALITY_BONUS,
   EDGE_SPECS,
@@ -33,22 +35,32 @@ import {
   NODE_QUALITY_UPGRADE_BASE_COST,
   NODE_SPECS,
   PACKER_BASE_QUALITY_BONUS,
+  POLICE_PATROL_ROUTES,
   POLLITO_BASE_QUALITY,
   POLLITO_NODE_ID,
   REFUND_RATIO,
   RESTAURANT_UNLOCK_REPUTATION,
   SHIPPING_COST_PER_WEIGHT,
   SUSPICION_FINE_AMOUNT,
+  TOWN_AMBIENT_NPCS,
+  TOWN_NODE_ID,
+  ZONE_PRODUCER_DEFS,
   type NodeKind,
 } from './constants';
 import {
   computeEdgeMetrics,
   getBiomeBonusForNode,
+  getBiomeWearPerCycle,
   getCell,
   getMushroomSpecForTerrain,
 } from './map';
 import {
+  LOGISTICS_DAG_NODES,
+  canUnlockLogisticsNode,
+} from './logisticsTree';
+import {
   createInitialGameState,
+  createPoliceOfficerFromTemplate,
   type CustomerReview,
   type GameState,
   type NetworkAnalysis,
@@ -59,10 +71,11 @@ import {
 import {
   WEB_DAG_NODES,
   canUnlockWebNode,
-  computeWebEffects,
-  type WebUpgradeEffects,
+  computeCombinedProgressionEffects,
+  type CombinedProgressionEffects,
 } from './webTree';
 import { updateCharacterMoodRush } from './characterMood';
+import { clearSavedGameState } from './persistence';
 
 export interface ActionValidation {
   ok: boolean;
@@ -72,6 +85,9 @@ export interface ActionValidation {
 export interface EdgeValidation extends ActionValidation {
   weight?: number;
   cost?: number;
+  crossedBiomes?: TerrainType[];
+  biomeCrossings?: number;
+  toll?: number;
 }
 
 const REVIEW_AUTHORS = [
@@ -122,11 +138,21 @@ export function canPlaceNode(
   if (kind === 'market') {
     return { ok: false, reason: 'La mercancía sale únicamente por Pueblo Capicúa.' };
   }
+  if (kind === 'source') {
+    return {
+      ok: false,
+      reason: 'Los proveedores son fincas fijas del mapa; descúbrelos avanzando de zona.',
+    };
+  }
   const cell = getCell(state.map, col, row);
   if (!cell) {
     return { ok: false, reason: 'Fuera de los límites del mapa.' };
   }
-  if (getNodeAtCell(state, col, row)) {
+  const existing = getNodeAtCell(state, col, row);
+  if (existing) {
+    if (!existing.discovered) {
+      return { ok: false, reason: 'Terreno reservado para una finca aún no descubierta.' };
+    }
     return { ok: false, reason: 'Esa celda ya tiene una instalación.' };
   }
 
@@ -218,6 +244,9 @@ export function canPlaceEdge(
       reason: `Presupuesto insuficiente (sendero cuesta ${metrics.buildCost}).`,
       weight: metrics.weight,
       cost: metrics.buildCost,
+      crossedBiomes: metrics.crossedBiomes,
+      biomeCrossings: metrics.biomeCrossings,
+      toll: metrics.toll,
     };
   }
 
@@ -225,6 +254,9 @@ export function canPlaceEdge(
     ok: true,
     weight: metrics.weight,
     cost: metrics.buildCost,
+    crossedBiomes: metrics.crossedBiomes,
+    biomeCrossings: metrics.biomeCrossings,
+    toll: metrics.toll,
   };
 }
 
@@ -283,20 +315,13 @@ export function computeNetworkQuality(
     return 0;
   }
 
-  const reachableNodes = activeNodes
-    .filter((n) => hopDist.has(n.id))
-    .sort((a, b) => {
-      const stageDiff = NODE_SPECS[a.kind].stage - NODE_SPECS[b.kind].stage;
-      if (stageDiff !== 0) return stageDiff;
-      const hopDiff = hopDist.get(a.id)! - hopDist.get(b.id)!;
-      if (hopDiff !== 0) return hopDiff;
-      return a.id.localeCompare(b.id);
-    });
-
-  const webEffects = computeWebEffects(state.unlockedWebNodes);
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
   const nodeQuality = new Map<NodeId, number>();
 
-  for (const node of reachableNodes) {
+  const computeStageNodeQuality = (node: SimNode): number => {
     const cell = getCell(state.map, node.col, node.row);
     const biomeQualityBonus = cell
       ? getBiomeBonusForNode(cell.terrain, node.kind).qualityBonus
@@ -306,72 +331,121 @@ export function computeNetworkQuality(
       const mushroom = cell
         ? getMushroomSpecForTerrain(cell.terrain)
         : getMushroomSpecForTerrain('forest');
-      nodeQuality.set(
-        node.id,
-        clamp(
-          mushroom.baseQuality + node.qualityLevel * NODE_QUALITY_STEP + biomeQualityBonus,
-          0,
-          100,
-        ),
+      return clamp(
+        mushroom.baseQuality + node.qualityLevel * NODE_QUALITY_STEP + biomeQualityBonus,
+        0,
+        100,
       );
-      continue;
     }
 
-    const myHop = hopDist.get(node.id)!;
-    const validInEdges = (incoming.get(node.id) ?? []).filter((e) => {
-      const uHop = hopDist.get(e.from);
-      return uHop !== undefined && uHop < myHop && nodeQuality.has(e.from);
-    });
-
+    const validInEdges = (incoming.get(node.id) ?? []).filter((e) => nodeQuality.has(e.from));
     if (validInEdges.length === 0) {
-      nodeQuality.set(node.id, 0);
-      continue;
+      return 0;
     }
 
     let flowSum = 0;
     let weightedQSum = 0;
     let arithQSum = 0;
-    let hasIncomingFromSource = false;
-    let hasIncomingFromDryer = false;
 
     for (const edge of validInEdges) {
       const uNode = nodeById.get(edge.from)!;
       const uQuality = nodeQuality.get(edge.from)!;
+      const effectiveInQuality =
+        node.kind === 'dryer'
+          ? uQuality + (uNode.kind === 'source' ? DRYER_BASE_QUALITY_BONUS : 0)
+          : node.kind === 'packer'
+            ? uQuality + (uNode.kind === 'dryer' ? PACKER_BASE_QUALITY_BONUS : 0)
+            : uQuality;
       const flow = edgeFlows.get(edge.id) ?? 0;
 
       if (flow > 0) {
         flowSum += flow;
-        weightedQSum += flow * uQuality;
+        weightedQSum += flow * effectiveInQuality;
       }
-      arithQSum += uQuality;
-
-      if (uNode.kind === 'source') hasIncomingFromSource = true;
-      if (uNode.kind === 'dryer') hasIncomingFromDryer = true;
+      arithQSum += effectiveInQuality;
     }
 
     const avgIn = flowSum > 0 ? weightedQSum / flowSum : arithQSum / validInEdges.length;
 
     let q = avgIn;
-    if (node.kind === 'dryer') {
-      q =
-        avgIn +
-        (hasIncomingFromSource ? DRYER_BASE_QUALITY_BONUS : 0) +
-        node.qualityLevel * NODE_QUALITY_STEP +
-        biomeQualityBonus;
-    } else if (node.kind === 'packer') {
-      q =
-        avgIn +
-        (hasIncomingFromDryer ? PACKER_BASE_QUALITY_BONUS : 0) +
-        node.qualityLevel * NODE_QUALITY_STEP +
-        biomeQualityBonus;
+    if (node.kind === 'dryer' || node.kind === 'packer') {
+      q = avgIn + node.qualityLevel * NODE_QUALITY_STEP + biomeQualityBonus;
     } else if (node.kind === 'market') {
-      q =
-        avgIn +
-        node.qualityLevel * NODE_QUALITY_STEP +
-        webEffects.qualityRetentionBonus;
+      q = avgIn + node.qualityLevel * NODE_QUALITY_STEP + effects.qualityRetentionBonus;
     }
 
-    nodeQuality.set(node.id, clamp(q, 0, 100));
+    return clamp(q, 0, 100);
+  };
+
+  for (const stage of [0, 1, 2, 3]) {
+    const stageNodes = activeNodes.filter(
+      (n) => NODE_SPECS[n.kind].stage === stage && hopDist.has(n.id),
+    );
+    if (stageNodes.length === 0) continue;
+
+    if (stage === 0) {
+      for (const node of stageNodes) {
+        nodeQuality.set(node.id, computeStageNodeQuality(node));
+      }
+      continue;
+    }
+
+    const stageIds = new Set(stageNodes.map((n) => n.id));
+    const inDeg = new Map<NodeId, number>();
+    for (const node of stageNodes) {
+      let deg = 0;
+      for (const edge of incoming.get(node.id) ?? []) {
+        if (stageIds.has(edge.from)) {
+          deg += 1;
+        }
+      }
+      inDeg.set(node.id, deg);
+    }
+
+    const pending = new Set(stageNodes.map((n) => n.id));
+    const ready: SimNode[] = stageNodes
+      .filter((n) => (inDeg.get(n.id) ?? 0) === 0)
+      .sort((a, b) => {
+        const hopDiff = hopDist.get(a.id)! - hopDist.get(b.id)!;
+        return hopDiff !== 0 ? hopDiff : a.id.localeCompare(b.id);
+      });
+
+    while (pending.size > 0) {
+      let current: SimNode | undefined = ready.shift();
+      if (!current) {
+        // Desempatar ciclos internos en la misma etapa priorizando nodos con entrada ya resuelta
+        const candidates = stageNodes
+          .filter((n) => pending.has(n.id))
+          .sort((a, b) => {
+            const aHasResolved = (incoming.get(a.id) ?? []).some((e) => nodeQuality.has(e.from))
+              ? 0
+              : 1;
+            const bHasResolved = (incoming.get(b.id) ?? []).some((e) => nodeQuality.has(e.from))
+              ? 0
+              : 1;
+            if (aHasResolved !== bHasResolved) return aHasResolved - bHasResolved;
+            const hopDiff = hopDist.get(a.id)! - hopDist.get(b.id)!;
+            return hopDiff !== 0 ? hopDiff : a.id.localeCompare(b.id);
+          });
+        current = candidates[0];
+      }
+
+      if (!current || !pending.has(current.id)) continue;
+      pending.delete(current.id);
+      nodeQuality.set(current.id, computeStageNodeQuality(current));
+
+      for (const edge of outgoing.get(current.id) ?? []) {
+        if (!pending.has(edge.to)) continue;
+        const nextDeg = (inDeg.get(edge.to) ?? 0) - 1;
+        inDeg.set(edge.to, nextDeg);
+        if (nextDeg <= 0) {
+          const targetNode = nodeById.get(edge.to);
+          if (targetNode && !ready.includes(targetNode)) {
+            ready.push(targetNode);
+          }
+        }
+      }
+    }
   }
 
   let totalMarketFlow = 0;
@@ -524,25 +598,36 @@ export function evaluateQualityReview(
 export function applyReviewToReputation(
   currentRep: number,
   review: CustomerReview,
-  webEffects: Required<WebUpgradeEffects>,
+  effects: Pick<CombinedProgressionEffects, 'reputationGainBonus' | 'complaintDampening'>,
 ): number {
   let delta =
     (review.stars - currentRep) * 0.35 +
-    (review.stars >= 4 ? webEffects.reputationGainBonus : 0);
+    (review.stars >= 4 ? effects.reputationGainBonus : 0);
 
   if (review.isComplaint) {
-    delta -= 0.25 * (1 - webEffects.complaintDampening);
+    delta -= 0.25 * (1 - effects.complaintDampening);
   }
 
   return round2(clamp(currentRep + delta, MIN_REPUTATION, MAX_REPUTATION));
 }
 
 export function getEffectiveEdgeCapacity(state: GameState, edge: SimEdge): number {
+  if (edge.durability <= 0) {
+    return 0;
+  }
   const fromNode = getNodeById(state, edge.from);
-  if (!fromNode) return edge.capacity;
-  const cell = getCell(state.map, fromNode.col, fromNode.row);
-  const biomeCap = cell ? getBiomeBonusForNode(cell.terrain, fromNode.kind).capacityBonus : 0;
-  return edge.capacity + biomeCap;
+  const cell = fromNode ? getCell(state.map, fromNode.col, fromNode.row) : undefined;
+  const biomeCap =
+    fromNode && cell ? getBiomeBonusForNode(cell.terrain, fromNode.kind).capacityBonus : 0;
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
+  const cap = edge.capacity + biomeCap + effects.flowCapacityBonus;
+  if (edge.durability < 30) {
+    return Math.max(1, Math.floor(cap * (edge.durability / 50)));
+  }
+  return cap;
 }
 
 export function evaluateNetwork(state: GameState): NetworkAnalysis {
@@ -698,22 +783,26 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
     );
   }
 
-  const webEffects = computeWebEffects(state.unlockedWebNodes);
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
   const productQuality = connected ? computeNetworkQuality(state, edgeFlows) : 0;
   const qualityMultiplier = getQualityPriceMultiplier(productQuality);
   const varietyPriceMultiplier = connected
     ? computeNetworkPriceMultiplier(state, edgeFlows)
     : 1;
   const rawSalePrice =
-    (BASE_SALE_PRICE + webEffects.priceBonus + (state.reputation - 3.0) * 0.8) *
+    (BASE_SALE_PRICE + effects.priceBonus + (state.reputation - 3.0) * 0.8) *
     qualityMultiplier *
-    varietyPriceMultiplier;
+    varietyPriceMultiplier *
+    (1 + effects.zoneValueBonusPct);
   const effectiveSalePrice = connected ? round1(rawSalePrice) : 0;
 
   const baseShippingPenalty = connected
     ? Math.min(MAX_SHIPPING_PENALTY, shortestPathDistance * SHIPPING_COST_PER_WEIGHT)
     : 0;
-  const shippingPenalty = baseShippingPenalty * (1 - webEffects.shippingDiscountPct);
+  const shippingPenalty = baseShippingPenalty * (1 - effects.shippingDiscountPct);
   const marginPerUnit = connected
     ? Math.max(MIN_MARGIN_PER_UNIT, round1(effectiveSalePrice - shippingPenalty))
     : 0;
@@ -809,11 +898,7 @@ export function placeEdge(
 
   const spec = EDGE_SPECS[kind];
   const fromNode = getNodeById(state, fromId)!;
-  const webEffects = computeWebEffects(state.unlockedWebNodes);
-  const capacity =
-    spec.capacity +
-    webEffects.flowCapacityBonus +
-    fromNode.capacityLevel * NODE_CAPACITY_STEP;
+  const capacity = spec.capacity + fromNode.capacityLevel * NODE_CAPACITY_STEP;
 
   const id = `e${state.nextEdgeSeq++}`;
   const weight = check.weight!;
@@ -827,6 +912,11 @@ export function placeEdge(
     weight,
     capacity,
     cost,
+    durability: 100,
+    maxDurability: 100,
+    crossedBiomes: check.crossedBiomes ?? [],
+    biomeCrossings: check.biomeCrossings ?? 0,
+    toll: check.toll ?? 0,
   };
 
   state.edges.push(edge);
@@ -835,7 +925,12 @@ export function placeEdge(
 
   const fromLabel = fromNode.label ?? fromId;
   const toLabel = getNodeById(state, toId)?.label ?? toId;
-  state.statusMessage = `Sendero ${fromLabel} -> ${toLabel} (w=${weight}, cap=${capacity}, -${cost}).`;
+  const newFlow = state.analysis.edgeFlows.get(edge.id) ?? 0;
+  if (state.analysis.connected && newFlow === 0) {
+    state.statusMessage = `Ruta ${fromLabel} -> ${toLabel} conectada, pero con 0 flujo: amplía o duplica la salida aguas abajo.`;
+  } else {
+    state.statusMessage = `Sendero ${fromLabel} -> ${toLabel} (w=${weight}, cap=${getEffectiveEdgeCapacity(state, edge)}, -${cost}).`;
+  }
   return check;
 }
 
@@ -845,7 +940,7 @@ export function deleteNode(state: GameState, nodeId: NodeId): boolean {
 
   const node = state.nodes[idx];
   if (node.fixed) {
-    state.statusMessage = `No puedes borrar ${node.label}: es un entorno principal.`;
+    state.statusMessage = `No puedes eliminar ${node.label}: es una instalación fija y no se puede borrar.`;
     return false;
   }
   const incidentEdges = state.edges.filter((e) => e.from === nodeId || e.to === nodeId);
@@ -861,6 +956,15 @@ export function deleteNode(state: GameState, nodeId: NodeId): boolean {
   }
   if (state.selectedNodeId === nodeId) {
     state.selectedNodeId = null;
+  }
+  if (state.currentNodeId === nodeId) {
+    state.currentNodeId = TOWN_NODE_ID;
+  }
+  if (state.interior?.nodeId === nodeId) {
+    state.interior = null;
+    if (state.viewMode === 'interior') {
+      state.viewMode = 'network';
+    }
   }
   state.budget += refund;
   state.analysis = evaluateNetwork(state);
@@ -881,22 +985,35 @@ export function deleteEdge(state: GameState, edgeId: EdgeId): boolean {
   return true;
 }
 
+function revealZoneProducersUpTo(state: GameState, maxMilestone: number): string[] {
+  const revealed: string[] = [];
+  for (const def of ZONE_PRODUCER_DEFS) {
+    if (def.unlockMilestone > maxMilestone) continue;
+    const node = getNodeById(state, def.id);
+    if (node && !node.discovered) {
+      node.discovered = true;
+      revealed.push(node.label);
+    }
+  }
+  return revealed;
+}
+
 export function discoverPollitoFarm(state: GameState): ActionValidation {
   const pollitoNode = getNodeById(state, POLLITO_NODE_ID);
   if (!pollitoNode) {
-    return { ok: false, reason: 'Nodo Finca de Pollito no encontrado.' };
+    return { ok: false, reason: 'Nodo Finca de Polla Joven no encontrado.' };
   }
 
   pollitoNode.discovered = true;
-  if (!state.unlockedWebNodes.includes('prov_pollito')) {
-    state.unlockedWebNodes.push('prov_pollito');
+  if (!state.unlockedLogisticsNodes.includes('prov_pollito')) {
+    state.unlockedLogisticsNodes.push('prov_pollito');
   }
   if (state.tutorialStep === 'talk_carlitos' || state.tutorialStep === 'discover_pollito') {
     state.tutorialStep = 'visit_pollito';
   }
   state.analysis = evaluateNetwork(state);
   state.statusMessage =
-    '¡Finca de Pollito descubierta! Pulsa [Tab] para verla en el Mapa de Red y entrar a su nodo.';
+    '¡Finca de Polla Joven descubierta! Pulsa [M] para verla en el Mapa de Red y entrar a su nodo.';
   return { ok: true };
 }
 
@@ -915,26 +1032,50 @@ export function unlockWebUpgrade(state: GameState, nodeId: string): ActionValida
   state.budget -= node.cost;
   state.unlockedWebNodes.push(nodeId);
 
+  state.analysis = evaluateNetwork(state);
+  state.statusMessage = `Mejora web "${node.label}" desbloqueada (-$${node.cost}).`;
+  return { ok: true };
+}
+
+export function unlockLogisticsUpgrade(state: GameState, nodeId: string): boolean {
+  const check = canUnlockLogisticsNode(state.unlockedLogisticsNodes, nodeId, state.budget);
+  if (!check.ok) {
+    state.statusMessage = check.reason ?? 'No se pudo desbloquear la mejora logística.';
+    return false;
+  }
+
+  const node = LOGISTICS_DAG_NODES.find((n) => n.id === nodeId);
+  if (!node) {
+    state.statusMessage = 'Mejora logística no encontrada.';
+    return false;
+  }
+
+  state.budget -= node.cost;
+  state.unlockedLogisticsNodes.push(nodeId);
+
+  const newlyDiscovered: string[] = [];
   if (nodeId === 'prov_pollito') {
     const pollitoNode = getNodeById(state, POLLITO_NODE_ID);
     if (pollitoNode && !pollitoNode.discovered) {
       pollitoNode.discovered = true;
+      newlyDiscovered.push(pollitoNode.label);
       if (state.tutorialStep === 'talk_carlitos' || state.tutorialStep === 'discover_pollito') {
         state.tutorialStep = 'visit_pollito';
       }
     }
   }
 
-  const flowDelta = node.effects.flowCapacityBonus ?? 0;
-  if (flowDelta > 0) {
-    for (const edge of state.edges) {
-      edge.capacity += flowDelta;
-    }
+  const discoveryTier = node.effects.zoneDiscoveryTier ?? 0;
+  if (discoveryTier > 0) {
+    newlyDiscovered.push(...revealZoneProducersUpTo(state, discoveryTier));
   }
 
   state.analysis = evaluateNetwork(state);
-  state.statusMessage = `Mejora web "${node.label}" desbloqueada (-$${node.cost}).`;
-  return { ok: true };
+  state.statusMessage =
+    newlyDiscovered.length > 0
+      ? `Logística "${node.label}" desbloqueada (-$${node.cost}). Zonas descubiertas: ${newlyDiscovered.join(', ')}.`
+      : `Logística "${node.label}" desbloqueada (-$${node.cost}).`;
+  return true;
 }
 
 export function upgradeNodeInInterior(
@@ -990,20 +1131,176 @@ export function upgradeNodeInInterior(
   return { ok: true };
 }
 
+export function upgradeNodeDirect(
+  state: GameState,
+  nodeId: NodeId,
+  stat: 'quality' | 'capacity',
+): boolean {
+  return upgradeNodeInInterior(state, nodeId, stat).ok;
+}
+
+export function getNextEdgeUpgradeKind(kind: EdgeKind): EdgeKind | null {
+  if (kind === 'trail') return 'road';
+  if (kind === 'road') return 'drone';
+  return null;
+}
+
+export function getEdgeUpgradeCost(
+  state: GameState,
+  edge: SimEdge,
+  nextKind: EdgeKind,
+): number {
+  const fromNode = getNodeById(state, edge.from);
+  const toNode = getNodeById(state, edge.to);
+  if (!fromNode || !toNode) {
+    return EDGE_SPECS[nextKind].minCost;
+  }
+  const originTerrain =
+    fromNode.kind === 'source'
+      ? getCell(state.map, fromNode.col, fromNode.row)?.terrain
+      : undefined;
+  const nextMetrics = computeEdgeMetrics(
+    state.map,
+    { col: fromNode.col, row: fromNode.row },
+    { col: toNode.col, row: toNode.row },
+    nextKind,
+    originTerrain,
+  );
+  return Math.max(15, nextMetrics.buildCost - edge.cost);
+}
+
+export function getEdgeRepairCost(state: GameState, edge: SimEdge): number {
+  const missing = Math.max(0, edge.maxDurability - edge.durability);
+  if (missing <= 0) return 0;
+
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
+  const rawCost = Math.max(5, missing * 0.6);
+  return Math.max(1, Math.round(rawCost * (1 - effects.repairDiscountPct)));
+}
+
+export function upgradeEdge(
+  state: GameState,
+  edgeId: EdgeId,
+  nextKind: EdgeKind,
+): boolean {
+  const edge = state.edges.find((e) => e.id === edgeId);
+  if (!edge) {
+    state.statusMessage = 'Ruta no encontrada.';
+    return false;
+  }
+
+  if (
+    edge.kind === nextKind ||
+    nextKind === 'trail' ||
+    edge.kind === 'drone' ||
+    (edge.kind === 'road' && nextKind !== 'drone')
+  ) {
+    state.statusMessage = 'Esa ruta ya está en ese nivel o no puede degradarse.';
+    return false;
+  }
+
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
+  if (nextKind === 'road' && !effects.unlockRoad) {
+    state.statusMessage =
+      'Desbloquea "Carreteras Asfaltadas" en el Árbol de Logística [L] para mejorar a Carretera.';
+    return false;
+  }
+  if (nextKind === 'bridge' && !effects.unlockBridge) {
+    state.statusMessage =
+      'Desbloquea "Ingeniería de Puentes" en el Árbol de Logística [L] para mejorar a Puente.';
+    return false;
+  }
+  if (nextKind === 'drone' && !effects.unlockDrone) {
+    state.statusMessage =
+      'Desbloquea "Corredores Aéreos" en el Árbol de Logística [L] para mejorar a Dron.';
+    return false;
+  }
+
+  const fromNode = getNodeById(state, edge.from);
+  const toNode = getNodeById(state, edge.to);
+  if (!fromNode || !toNode) {
+    state.statusMessage = 'Nodos de la ruta no encontrados.';
+    return false;
+  }
+
+  const cost = getEdgeUpgradeCost(state, edge, nextKind);
+  if (state.budget < cost) {
+    state.statusMessage = `Presupuesto insuficiente para mejorar ruta (requiere $${cost}).`;
+    return false;
+  }
+
+  const originTerrain =
+    fromNode.kind === 'source'
+      ? getCell(state.map, fromNode.col, fromNode.row)?.terrain
+      : undefined;
+  const nextMetrics = computeEdgeMetrics(
+    state.map,
+    { col: fromNode.col, row: fromNode.row },
+    { col: toNode.col, row: toNode.row },
+    nextKind,
+    originTerrain,
+  );
+
+  state.budget -= cost;
+  edge.kind = nextKind;
+  edge.weight = nextMetrics.weight;
+  edge.capacity = EDGE_SPECS[nextKind].capacity + fromNode.capacityLevel * NODE_CAPACITY_STEP;
+  edge.cost = nextMetrics.buildCost;
+  edge.crossedBiomes = nextMetrics.crossedBiomes;
+  edge.biomeCrossings = nextMetrics.biomeCrossings;
+  edge.toll = nextMetrics.toll;
+  edge.durability = edge.maxDurability;
+
+  state.analysis = evaluateNetwork(state);
+  state.statusMessage = `Ruta mejorada a ${EDGE_SPECS[nextKind].name} (cap=${getEffectiveEdgeCapacity(state, edge)}, -$${cost}).`;
+  return true;
+}
+
+export function repairEdge(state: GameState, edgeId: EdgeId): boolean {
+  const edge = state.edges.find((e) => e.id === edgeId);
+  if (!edge) {
+    state.statusMessage = 'Ruta no encontrada.';
+    return false;
+  }
+
+  if (edge.durability >= edge.maxDurability) {
+    state.statusMessage = 'La ruta ya está en perfecto estado (100%).';
+    return false;
+  }
+
+  const cost = getEdgeRepairCost(state, edge);
+  if (state.budget < cost) {
+    state.statusMessage = `Presupuesto insuficiente para reparar ruta (requiere $${cost}).`;
+    return false;
+  }
+
+  state.budget -= cost;
+  edge.durability = edge.maxDurability;
+  state.analysis = evaluateNetwork(state);
+  state.statusMessage = `Ruta reparada al 100% (-$${cost}).`;
+  return true;
+}
+
 export function buildNpcDialogue(
   state: GameState,
-  npcId: 'carlitos' | 'pollito' | 'police',
+  npcId: string,
 ): NpcDialogueState {
   if (npcId === 'pollito') {
     const hasRaw = state.town.rawMushrooms > 0;
     return {
       npcId: 'pollito',
-      speaker: 'Pollito',
-      subtitle: 'Proveedor · Granja familiar',
+      speaker: 'Polla Joven',
+      subtitle: 'Proveedor · Finca rural',
       spriteId: 'char_pollito',
       text: hasRaw
-        ? `Ya llevas ${state.town.rawMushrooms} hongos en la mochila. Llévaselos a Carlitos antes que cojan olor a vaca.`
-        : 'Tengo hongos frescos recién sacados del potrero de las vacas. Son baratísimos, aunque no pidas milagros de calidad.',
+        ? `Ya llevas ${state.town.rawMushrooms} hongos en la mochila. Llévaselos a Carlitos antes que cojan olor a establo.`
+        : 'Tengo hongos frescos recién cosechados bajo la polisombra junto al corral. Son baratísimos, aunque no pidas milagros de calidad.',
       options: hasRaw
         ? [{ id: 'close', label: 'Seguir camino', action: 'close' }]
         : [
@@ -1022,7 +1319,7 @@ export function buildNpcDialogue(
     if (!pollitoDiscovered) {
       options.push({
         id: 'discover_pollito',
-        label: 'Conseguir contacto de Pollito (Revelar Finca)',
+        label: 'Conseguir contacto de Polla Joven (Revelar Finca)',
         action: 'discover_pollito',
       });
     }
@@ -1042,21 +1339,51 @@ export function buildNpcDialogue(
       subtitle: 'Dev peruano · Pijama Pony',
       spriteId: 'char_carlitos',
       text: !pollitoDiscovered
-        ? '¡Habla brothers! Ya tenemos Pueblo Capicúa listo, pero nos falta un proveedor barato. Conozco una finca en el bosque oeste con hongos Caquita: la de Pollito. También hay variedades Enigma, Picantes, Brillosos y Alpinos en otros biomas.'
+        ? '¡Habla brothers! Ya tenemos Pueblo Capicúa listo, pero nos falta un proveedor barato. Conozco una finca en el bosque oeste con hongos Caquita: la de Polla Joven. También hay variedades Enigma, Picantes, Brillosos y Alpinos en otros biomas.'
         : hasRaw
           ? '¡Habla brothers! Qué buen lote trajiste, brothers. Sube esos pedidos a la tienda y repártelos por distintos buzones de Pueblo Capicúa para no levantar sospecha.'
-          : '¡Qué pasa brothers! Ya tienes marcada la Finca de Pollito en el Mapa [Tab]. Conecta Proveedores (Caquita, Enigma, Picantes, Brillosos o Alpinos) -> Secadero -> Empaque -> Pueblo Capicúa.',
+          : '¡Qué pasa brothers! Ya tienes marcada la Finca de Polla Joven en el Mapa [M]. Conecta Proveedores (Caquita, Enigma, Picantes, Brillosos o Alpinos) -> Secadero -> Empaque -> Pueblo Capicúa.',
       options,
     };
   }
 
+  const ambient = TOWN_AMBIENT_NPCS.find((npc) => npc.id === npcId);
+  if (ambient) {
+    let text: string;
+    if (ambient.id === 'sofia' && state.town.restaurantInaugurated) {
+      text =
+        '¡Por fin abrió el Restaurante Gourmet! Ese risotto de hongos certificados merece 5 estrellas y columna en el periódico.';
+    } else if (ambient.id === 'don_fabio' && state.reputation >= 3.5) {
+      text = `Todo el pueblo habla de tu marca (${state.reputation.toFixed(1)}★). Hasta el alcalde preguntó dónde venden esos "adaptógenos".`;
+    } else if (ambient.id === 'dona_marta' && state.town.suspicion >= 60) {
+      text =
+        '¡Ojo mijo! El Oficial Vargas anda mirando hasta debajo de los buzones. Baja el ritmo o rota de esquina.';
+    } else {
+      const idx = (state.cycleCount + state.town.manualDispatches) % ambient.ambientLines.length;
+      text = ambient.ambientLines[idx] ?? '¡Quiubo pues! Lindo día en Pueblo Capicúa.';
+    }
+
+    return {
+      npcId: ambient.id,
+      speaker: ambient.name,
+      subtitle: ambient.role,
+      spriteId: ambient.spriteId,
+      text,
+      options: [{ id: 'close', label: 'Cerrar', action: 'close' }],
+    };
+  }
+
   const susp = state.town.suspicion;
+  const highHouseHeat = state.town.houseHeat >= 50;
+  const anyAlert = state.town.officers.some((o) => o.alertState === 'alert');
   const text =
-    susp >= 75
-      ? 'Oficial Vargas: "Tenemos reportes de envíos raros en los buzones del pueblo. Un paso en falso y decomisamos el lote."'
-      : susp >= 35
-        ? 'Oficial Vargas: "Andan usando demasiado el mismo buzón últimamente. Estamos vigilando las esquinas."'
-        : 'Oficial Vargas: "Todo tranquilo por el pueblo. Si ves paquetes raros en los buzones avísame."';
+    anyAlert || susp >= 75
+      ? 'Oficial Vargas: "Tenemos reportes de entregas clandestinas y movimiento sospechoso. Un paso en falso y decomisamos el lote."'
+      : highHouseHeat
+        ? 'Oficial Vargas: "Mucho entra y sale por esa casa del Barrio Norte últimamente. Andamos haciendo ronda por la cuadra."'
+        : susp >= 35
+          ? 'Oficial Vargas: "Andan usando demasiado el mismo buzón últimamente. Estamos vigilando las esquinas."'
+          : 'Oficial Vargas: "Todo tranquilo por el pueblo. Si ves paquetes raros en los buzones avísame."';
 
   return {
     npcId: 'police',
@@ -1071,13 +1398,13 @@ export function buildNpcDialogue(
 export function collectFromPollito(state: GameState): ActionValidation {
   state.town.rawMushrooms += MANUAL_POLLITO_BATCH_QTY;
   state.town.rawQuality = POLLITO_BASE_QUALITY;
-  state.statusMessage = `+${MANUAL_POLLITO_BATCH_QTY} hongos de Pollito (${POLLITO_BASE_QUALITY}% cal). Llévalos a Carlitos.`;
+  state.statusMessage = `+${MANUAL_POLLITO_BATCH_QTY} hongos de Polla Joven (${POLLITO_BASE_QUALITY}% cal). Llévalos a Carlitos.`;
   return { ok: true };
 }
 
 export function registerOrderWithCarlitos(state: GameState): ActionValidation {
   if (state.town.rawMushrooms <= 0) {
-    const reason = 'Sin hongos frescos. Ve con Pollito.';
+    const reason = 'Sin hongos frescos. Ve con Polla Joven.';
     state.statusMessage = reason;
     return { ok: false, reason };
   }
@@ -1117,11 +1444,14 @@ export function dispatchFromMailbox(
     return { ok: false, reason };
   }
 
-  const webEffects = computeWebEffects(state.unlockedWebNodes);
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
   const wasRepeated = state.town.lastMailboxId === mb.id;
   if (mb.heat >= 50 || wasRepeated) {
     const rawGain = wasRepeated ? 30 : 20;
-    const reducedGain = Math.max(4, Math.round(rawGain * (1 - webEffects.suspicionReduction)));
+    const reducedGain = Math.max(4, Math.round(rawGain * (1 - effects.suspicionReduction)));
     state.town.suspicion = clamp(state.town.suspicion + reducedGain, 0, 100);
   } else {
     state.town.suspicion = clamp(state.town.suspicion - 8, 0, 100);
@@ -1164,12 +1494,14 @@ export function dispatchFromMailbox(
 
   const qty = state.town.registeredOrders;
   const baseQuality = state.town.registeredQuality || POLLITO_BASE_QUALITY;
-  const effectiveQuality = clamp(Math.round(baseQuality + webEffects.qualityRetentionBonus), 0, 100);
+  const effectiveQuality = clamp(Math.round(baseQuality + effects.qualityRetentionBonus), 0, 100);
   const multiplier = getQualityPriceMultiplier(effectiveQuality);
   const batchFactor = qty / MANUAL_POLLITO_BATCH_QTY;
+  const manualBonus = Math.max(2, Math.round(qty));
   const payout = Math.max(
     1,
-    Math.round((MANUAL_POST_BASE_REWARD + webEffects.priceBonus * 2) * multiplier * batchFactor),
+    Math.round((MANUAL_POST_BASE_REWARD + effects.priceBonus * 2) * multiplier * batchFactor) +
+      manualBonus,
   );
 
   state.budget += payout;
@@ -1184,7 +1516,10 @@ export function dispatchFromMailbox(
     state.cycleCount + state.town.manualDispatches,
     mb.name,
   );
-  state.reputation = applyReviewToReputation(state.reputation, review, webEffects);
+  const nextRep = applyReviewToReputation(state.reputation, review, effects);
+  state.reputation = review.isComplaint
+    ? nextRep
+    : round2(clamp(nextRep + 0.04, MIN_REPUTATION, MAX_REPUTATION));
   state.reviews = [review, ...state.reviews].slice(0, 12);
   updateCharacterMoodRush(state, false);
   state.analysis = evaluateNetwork(state);
@@ -1197,6 +1532,135 @@ export function dispatchAtPostOffice(state: GameState): ActionValidation {
   return dispatchFromMailbox(state);
 }
 
+/**
+ * Registra una visita a Tu Casa y aumenta el calor residencial por tráfico repetido o carga.
+ */
+export function registerHouseVisit(state: GameState): void {
+  const hasCargo = state.town.rawMushrooms > 0 || state.town.registeredOrders > 0;
+  const isFirstVisit = state.town.houseVisitStreak === 0;
+  const withinWindow = !isFirstVisit && state.cycleCount - state.town.houseLastVisitCycle <= 3;
+
+  state.town.houseVisitStreak = withinWindow ? state.town.houseVisitStreak + 1 : 1;
+  state.town.houseLastVisitCycle = state.cycleCount;
+
+  let heatGain = 0;
+  if (hasCargo) {
+    heatGain += 12;
+  }
+  if (state.town.houseVisitStreak >= 2) {
+    heatGain += 8 * Math.min(3, state.town.houseVisitStreak - 1);
+  }
+  if (heatGain === 0) {
+    heatGain = 3;
+  }
+
+  state.town.houseHeat = clamp(state.town.houseHeat + heatGain, 0, 100);
+  if (state.town.houseHeat >= 35) {
+    const effects = computeCombinedProgressionEffects(
+      state.unlockedWebNodes,
+      state.unlockedLogisticsNodes,
+    );
+    const rawSusp = Math.round((state.town.houseHeat - 25) * 0.25);
+    const suspGain = Math.max(2, Math.round(rawSusp * (1 - effects.suspicionReduction)));
+    state.town.suspicion = clamp(state.town.suspicion + suspGain, 0, 100);
+  }
+}
+
+/**
+ * Opera pedidos desde el escritorio de Tu Casa: empacar para la web o venta directa rápida.
+ */
+export function sellOrPackFromHouse(
+  state: GameState,
+  mode: 'pack_publish' | 'direct_sale',
+): boolean {
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
+
+  if (mode === 'pack_publish') {
+    if (state.town.rawMushrooms <= 0) {
+      state.statusMessage = 'No llevas hongos frescos para empacar desde casa.';
+      return false;
+    }
+    const added = state.town.rawMushrooms;
+    const addedQuality = state.town.rawQuality || POLLITO_BASE_QUALITY;
+    if (state.town.registeredOrders > 0) {
+      const prevQuality = state.town.registeredQuality || POLLITO_BASE_QUALITY;
+      state.town.registeredQuality = Math.round(
+        (prevQuality * state.town.registeredOrders + addedQuality * added) /
+          (state.town.registeredOrders + added),
+      );
+    } else {
+      state.town.registeredQuality = addedQuality;
+    }
+    state.town.registeredOrders += added;
+    state.town.rawMushrooms = 0;
+    state.town.rawQuality = 0;
+    state.town.houseHeat = clamp(state.town.houseHeat + 6, 0, 100);
+    state.statusMessage = `Empacaste y publicaste ${added} pedidos desde casa (${state.town.registeredQuality}% cal). Calor casa: ${state.town.houseHeat}%.`;
+    return true;
+  }
+
+  const rawQty = state.town.rawMushrooms;
+  const regQty = state.town.registeredOrders;
+  const totalQty = rawQty + regQty;
+  if (totalQty <= 0) {
+    state.statusMessage = 'No tienes hongos ni pedidos para vender desde casa.';
+    return false;
+  }
+
+  const weightedQuality =
+    ((rawQty * (state.town.rawQuality || POLLITO_BASE_QUALITY)) +
+      (regQty * (state.town.registeredQuality || POLLITO_BASE_QUALITY))) /
+    totalQty;
+  const effectiveQuality = clamp(Math.round(weightedQuality + effects.qualityRetentionBonus), 0, 100);
+  const multiplier = getQualityPriceMultiplier(effectiveQuality);
+  const perUnitBase = (MANUAL_POST_BASE_REWARD / MANUAL_POLLITO_BATCH_QTY) * 0.85;
+  const payout = Math.max(
+    1,
+    Math.round((perUnitBase + effects.priceBonus * 0.35) * multiplier * totalQty),
+  );
+
+  state.budget += payout;
+  state.totalRevenue += payout;
+  state.totalDelivered += totalQty;
+  state.town.rawMushrooms = 0;
+  state.town.rawQuality = 0;
+  state.town.registeredOrders = 0;
+  state.town.registeredQuality = 0;
+  state.town.houseHeat = clamp(state.town.houseHeat + 22, 0, 100);
+
+  const suspGain = Math.max(3, Math.round(12 * (1 - effects.suspicionReduction)));
+  state.town.suspicion = clamp(state.town.suspicion + suspGain, 0, 100);
+  updateCharacterMoodRush(state, false);
+  state.statusMessage = `Venta directa en casa (${totalQty} uds): +$${payout}. ¡Ojo, subió el calor (+22) y la sospecha (+${suspGain}%)!`;
+  return true;
+}
+
+/**
+ * Escala el número de oficiales patrullando según sospecha e hitos, preservando posiciones previas.
+ */
+export function syncPoliceRoster(state: GameState): void {
+  const susp = state.town.suspicion;
+  let targetCount = 1;
+  if (susp >= 35) targetCount = 2;
+  if (state.milestoneIndex >= 1 || susp >= 60) targetCount = 3;
+  if (state.milestoneIndex >= 2 || susp >= 80) targetCount = 4;
+
+  const desiredCount = Math.min(targetCount, POLICE_PATROL_ROUTES.length);
+  if (state.town.officers.length < desiredCount) {
+    for (let i = state.town.officers.length; i < desiredCount; i++) {
+      const template = POLICE_PATROL_ROUTES[i];
+      if (!state.town.officers.some((o) => o.id === template.id)) {
+        state.town.officers.push(createPoliceOfficerFromTemplate(template));
+      }
+    }
+  } else if (state.town.officers.length > desiredCount) {
+    state.town.officers.length = desiredCount;
+  }
+}
+
 export function isRestaurantUnlocked(state: GameState): boolean {
   return state.reputation >= RESTAURANT_UNLOCK_REPUTATION && state.analysis.connected;
 }
@@ -1206,6 +1670,9 @@ export function resetGameState(state: GameState): void {
   const fresh = createInitialGameState();
   Object.assign(state, fresh);
   state.settings = preservedSettings;
+  state.introOpen = false;
+  state.introSeen = true;
+  clearSavedGameState();
 }
 
 export function advanceSimulation(state: GameState, dtSeconds: number): boolean {
@@ -1220,8 +1687,11 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
   state.cycleCount += 1;
 
   const milestone = MILESTONES[state.milestoneIndex];
-  const webEffects = computeWebEffects(state.unlockedWebNodes);
-  const extraCool = Math.round(webEffects.suspicionReduction * 10);
+  const effects = computeCombinedProgressionEffects(
+    state.unlockedWebNodes,
+    state.unlockedLogisticsNodes,
+  );
+  const extraCool = Math.round(effects.suspicionReduction * 10);
 
   for (const mb of state.town.mailboxes) {
     mb.heat = Math.max(0, mb.heat - MAILBOX_CYCLE_COOLDOWN - extraCool);
@@ -1232,23 +1702,104 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
       }
     }
   }
-  state.town.suspicion = Math.max(0, state.town.suspicion - 4 - extraCool);
-  const effectiveDemand = milestone.demand + webEffects.demandBonus;
+  state.town.houseHeat = Math.max(0, state.town.houseHeat - 4);
+  const effectiveDemand = milestone.demand + effects.demandBonus;
   const flowCap = Math.floor(state.analysis.maxFlow);
   const delivered = state.analysis.connected ? Math.min(effectiveDemand, flowCap) : 0;
-  const revenue = Math.round(delivered * state.analysis.marginPerUnit);
 
-  state.totalDelivered += delivered;
-  state.totalRevenue += revenue;
-  state.budget += revenue;
+  let autoSoldOrders = 0;
+  let autoRevenue = 0;
+  if (state.town.registeredOrders > 0) {
+    const drainCap = Math.max(
+      AUTO_MARKET_BASE_DRAIN,
+      Math.floor(state.reputation) + Math.floor((effects.demandBonus ?? 0) / 4),
+    );
+    autoSoldOrders = Math.min(state.town.registeredOrders, drainCap);
+    const baseQuality = state.town.registeredQuality || POLLITO_BASE_QUALITY;
+    const effectiveQuality = clamp(Math.round(baseQuality + effects.qualityRetentionBonus), 0, 100);
+    const multiplier = getQualityPriceMultiplier(effectiveQuality);
+    const perUnitBase = MANUAL_POST_BASE_REWARD / MANUAL_POLLITO_BATCH_QTY;
+    autoRevenue = Math.max(
+      1,
+      Math.round((perUnitBase + effects.priceBonus * 0.4) * multiplier * autoSoldOrders),
+    );
+    state.town.registeredOrders -= autoSoldOrders;
+    if (state.town.registeredOrders === 0) {
+      state.town.registeredQuality = 0;
+    }
+  }
 
+  let tollsPaid = 0;
+  for (const edge of state.edges) {
+    const flow = state.analysis.edgeFlows.get(edge.id) ?? 0;
+    if (flow > 0) {
+      tollsPaid += edge.toll ?? 0;
+    }
+  }
+
+  const networkGrossRevenue = Math.round(delivered * state.analysis.marginPerUnit);
+  const revenue = networkGrossRevenue + autoRevenue - tollsPaid;
+
+  state.totalDelivered += delivered + autoSoldOrders;
+  state.totalRevenue += Math.max(0, revenue);
+  state.budget = Math.max(0, state.budget + revenue);
+
+  const rawVolumeSusp =
+    delivered > 0
+      ? Math.round(delivered * 0.28 + state.analysis.minCutEdgeIds.size * 0.9)
+      : 0;
+  const mitigatedVolumeSusp = Math.round(rawVolumeSusp * (1 - effects.suspicionReduction));
+  state.town.suspicion = clamp(
+    state.town.suspicion + mitigatedVolumeSusp - 4 - extraCool,
+    0,
+    100,
+  );
+
+  // Desgaste por bioma en rutas que transportaron flujo durante este ciclo
+  let anyWearApplied = false;
+  let droppedBelowThreshold = false;
+  const wearMultiplier = 1 - effects.biomeWearReductionPct;
+  for (const edge of state.edges) {
+    const flow = state.analysis.edgeFlows.get(edge.id) ?? 0;
+    if (flow <= 0) continue;
+    const rawWear = getBiomeWearPerCycle(edge.crossedBiomes, edge.kind);
+    if (rawWear <= 0) continue;
+    const actualWear = round1(rawWear * wearMultiplier);
+    if (actualWear <= 0) continue;
+
+    const prevDurability = edge.durability;
+    edge.durability = round1(Math.max(0, edge.durability - actualWear));
+    anyWearApplied = true;
+    if (prevDurability >= 30 && edge.durability < 30) {
+      droppedBelowThreshold = true;
+    }
+  }
+
+  let milestoneAdvanced = false;
   if (delivered >= effectiveDemand) {
     state.milestoneStreak += 1;
     if (state.milestoneStreak >= MILESTONE_STREAK_TARGET) {
-      state.milestoneCompleted = true;
+      if (state.milestoneIndex < MILESTONES.length - 1) {
+        state.milestoneIndex += 1;
+        state.milestoneStreak = 0;
+        milestoneAdvanced = true;
+        const newlyDiscovered = revealZoneProducersUpTo(state, state.milestoneIndex);
+        const nextMilestone = MILESTONES[state.milestoneIndex];
+        state.statusMessage =
+          newlyDiscovered.length > 0
+            ? `¡${nextMilestone.name} desbloqueado! Nuevas fincas descubiertas: ${newlyDiscovered.join(', ')}.`
+            : `¡${nextMilestone.name} desbloqueado! Nueva meta: ${nextMilestone.demand} uds/ciclo.`;
+      } else {
+        state.milestoneCompleted = true;
+      }
     }
   } else {
     state.milestoneStreak = 0;
+  }
+
+  if (droppedBelowThreshold && !milestoneAdvanced) {
+    state.statusMessage =
+      '¡Alerta de bioma! Una o más rutas activas bajaron de 30% de durabilidad y perdieron capacidad.';
   }
 
   if (delivered > 0) {
@@ -1257,11 +1808,14 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
       state.cycleCount,
       'Red Logística',
     );
-    state.reputation = applyReviewToReputation(state.reputation, review, webEffects);
+    state.reputation = applyReviewToReputation(state.reputation, review, effects);
     state.reviews = [review, ...state.reviews].slice(0, 12);
+  }
+  if (delivered > 0 || anyWearApplied || milestoneAdvanced) {
     state.analysis = evaluateNetwork(state);
   }
   updateCharacterMoodRush(state, true);
+  syncPoliceRoster(state);
 
   state.lastCycleReport = {
     cycleNumber: state.cycleCount,
@@ -1270,6 +1824,8 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
     revenue,
     marginPerUnit: state.analysis.marginPerUnit,
     bottleneckCount: state.analysis.minCutEdgeIds.size,
+    tollsPaid,
+    autoSoldOrders,
   };
 
   return true;

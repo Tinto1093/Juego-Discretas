@@ -1,4 +1,5 @@
 import type { EdgeKind, TerrainType } from '../core/graph';
+import type { SpriteId } from '../render/spriteRegistry';
 
 export const TILE_SIZE = 56;
 export const GRID_COLS = 60;
@@ -146,6 +147,82 @@ export const MUSHROOM_SPECS: Record<MushroomVariety, MushroomSpec> = {
   },
 };
 
+export interface ZoneProducerDef {
+  id: string;
+  label: string;
+  col: number;
+  row: number;
+  terrain: Exclude<TerrainType, 'road'>;
+  variety: MushroomVariety;
+  unlockMilestone: 0 | 1 | 2 | 3;
+  baseQuality: number;
+  priceMultiplier: number;
+  environmentKind: 'pollito_farm' | 'source';
+}
+
+export const ZONE_PRODUCER_DEFS: ReadonlyArray<ZoneProducerDef> = [
+  {
+    id: POLLITO_NODE_ID,
+    label: 'Finca de Polla Joven',
+    col: 7,
+    row: 19,
+    terrain: 'forest',
+    variety: 'caquita',
+    unlockMilestone: 0,
+    baseQuality: MUSHROOM_SPECS.caquita.baseQuality,
+    priceMultiplier: MUSHROOM_SPECS.caquita.priceMultiplier,
+    environmentKind: 'pollito_farm',
+  },
+  {
+    id: 'node_zone_meadow',
+    label: 'Finca Pradera Este',
+    col: 41,
+    row: 25,
+    terrain: 'meadow',
+    variety: 'enigma',
+    unlockMilestone: 1,
+    baseQuality: MUSHROOM_SPECS.enigma.baseQuality,
+    priceMultiplier: MUSHROOM_SPECS.enigma.priceMultiplier,
+    environmentKind: 'source',
+  },
+  {
+    id: 'node_zone_desert',
+    label: 'Invernadero Desierto Sur',
+    col: 12,
+    row: 32,
+    terrain: 'desert',
+    variety: 'picantes',
+    unlockMilestone: 1,
+    baseQuality: MUSHROOM_SPECS.picantes.baseQuality,
+    priceMultiplier: MUSHROOM_SPECS.picantes.priceMultiplier,
+    environmentKind: 'source',
+  },
+  {
+    id: 'node_zone_swamp',
+    label: 'Cultivo Pantano Este',
+    col: 45,
+    row: 15,
+    terrain: 'swamp',
+    variety: 'brillosos',
+    unlockMilestone: 2,
+    baseQuality: MUSHROOM_SPECS.brillosos.baseQuality,
+    priceMultiplier: MUSHROOM_SPECS.brillosos.priceMultiplier,
+    environmentKind: 'source',
+  },
+  {
+    id: 'node_zone_mountain',
+    label: 'Estación Cumbre Noroeste',
+    col: 19,
+    row: 4,
+    terrain: 'mountain',
+    variety: 'alpinos',
+    unlockMilestone: 3,
+    baseQuality: MUSHROOM_SPECS.alpinos.baseQuality,
+    priceMultiplier: MUSHROOM_SPECS.alpinos.priceMultiplier,
+    environmentKind: 'source',
+  },
+];
+
 export interface EdgeSpec {
   kind: EdgeKind;
   name: string;
@@ -192,8 +269,19 @@ export const SHIPPING_COST_PER_WEIGHT = 0.45;
 export const MAX_SHIPPING_PENALTY = 12;
 export const MIN_MARGIN_PER_UNIT = 2;
 export const CYCLE_DURATION_SEC = 2.5;
+export const CYCLES_PER_DAY = 8;
+
+export function getDayNumber(cycleCount: number): number {
+  return Math.floor(Math.max(0, cycleCount) / CYCLES_PER_DAY) + 1;
+}
+
 export const MILESTONE_STREAK_TARGET = 3;
 export const MAX_PARALLEL_EDGES = 4;
+
+export const TOLL_PER_BIOME_CROSSING = 2;
+export const TOLL_ROAD_FEE = 2;
+export const TOLL_BRIDGE_FEE = 3;
+export const AUTO_MARKET_BASE_DRAIN = 2;
 
 export const POLLITO_BASE_QUALITY = 30;
 export const DRYER_BASE_QUALITY_BONUS = 25;
@@ -249,3 +337,178 @@ export const TOWN_MAILBOX_DEFS: ReadonlyArray<TownMailboxDef> = [
 export const INTERIOR_COLS = 10;
 export const INTERIOR_ROWS = 7;
 export const INTERIOR_TILE_SIZE = 56;
+
+export interface TownAmbientNpcDef {
+  id: string;
+  name: string;
+  role: string;
+  col: number;
+  row: number;
+  spriteId: SpriteId;
+  shirtColor: string;
+  hairColor: string;
+  accentColor: string;
+  ambientLines: string[];
+}
+
+export const TOWN_AMBIENT_NPCS: ReadonlyArray<TownAmbientNpcDef> = [
+  {
+    id: 'dona_marta',
+    name: 'Doña Marta',
+    role: 'Vecina vigilante',
+    col: 15,
+    row: 8,
+    spriteId: 'char_player',
+    shirtColor: '#EC4899',
+    hairColor: '#94A3B8',
+    accentColor: '#DB2777',
+    ambientLines: [
+      '¡Ave María pues! Desde que Carlitos no sale de ese cuarto, el Wi-Fi del barrio vuela pero huele raro a las 2 a.m.',
+      'Dicen que en la Finca de Polla Joven ahora cultivan "champiñones gourmet". Ajá, y yo nací ayer, mijo.',
+      'Si ves al Oficial Vargas dando vueltas por la esquina, hazte el que está admirando los geranios.',
+    ],
+  },
+  {
+    id: 'memo',
+    name: 'Memo',
+    role: 'Domiciliario en bici',
+    col: 26,
+    row: 8,
+    spriteId: 'char_player',
+    shirtColor: '#F59E0B',
+    hairColor: '#1E293B',
+    accentColor: '#D97706',
+    ambientLines: [
+      'Parce, me tocó subir loma sin frenos con cuatro cajas marcadas como "té de manzanilla" desde la Finca de Polla Joven.',
+      'Un consejo de mensajero: si siempre usas el mismo buzón, hasta las palomas se aprenden tu cara.',
+      'Cuando armes carreteras en el mapa, avísame para cambiar la bici por una moto con parrilla.',
+    ],
+  },
+  {
+    id: 'don_fabio',
+    name: 'Don Fabio',
+    role: 'Pensionado de la plaza',
+    col: 15,
+    row: 19,
+    spriteId: 'char_player',
+    shirtColor: '#14B8A6',
+    hairColor: '#CBD5E1',
+    accentColor: '#0D9488',
+    ambientLines: [
+      'Aquí sentado en la fuente veo quién mete sobres rápido y quién mira pa’ todos lados antes de cruzar.',
+      'En mis tiempos todo se resolvía a pie; ahora hasta los hongos tienen ruta óptima de Dijkstra.',
+      'Mucho movimiento por el Barrio Norte últimamente, ¿no? Cuida el calor de tu casa antes de que llegue la ronda.',
+    ],
+  },
+  {
+    id: 'sofia',
+    name: 'Sofía',
+    role: 'Crítica gastronómica',
+    col: 20,
+    row: 23,
+    spriteId: 'char_player',
+    shirtColor: '#8B5CF6',
+    hairColor: '#451A03',
+    accentColor: '#7C3AED',
+    ambientLines: [
+      'Llevo semanas reseñando cafés aguados esperando que inauguren ese Restaurante Gourmet de la esquina.',
+      'Si tus hongos llegan húmedos y sin empaque, te clavo 1★ sin piedad. Secado y empaque primero, chef.',
+      'Dicen que Polla Joven empezó con Caquita en el bosque, pero los paladares finos ya piden Brillosos y Alpinos.',
+    ],
+  },
+  {
+    id: 'flaco',
+    name: 'El Flaco',
+    role: 'Cliente frecuente',
+    col: 11,
+    row: 22,
+    spriteId: 'char_player',
+    shirtColor: '#22C55E',
+    hairColor: '#0F172A',
+    accentColor: '#16A34A',
+    ambientLines: [
+      'Bro, la página de Carlitos en pijama morada carga más rápido que la del banco. Cinco estrellas y propina en cripto.',
+      '¿Ese lote viene de la Finca de Polla Joven? Con buen secado queda brutal para la "meditación creativa".',
+      'Mi paquete llegó disfrazado de tomates orgánicos. Cero sospecha, 10/10 en embalaje discreto.',
+    ],
+  },
+];
+
+export interface PolicePatrolTemplate {
+  id: string;
+  name: string;
+  zoneLabel: string;
+  speed: number;
+  visionRange: number;
+  waypoints: Array<{ col: number; row: number }>;
+}
+
+export const POLICE_PATROL_ROUTES: ReadonlyArray<PolicePatrolTemplate> = [
+  {
+    id: 'vargas',
+    name: 'Oficial Vargas',
+    zoneLabel: 'Plaza / Norte',
+    speed: 1.8,
+    visionRange: 4.5,
+    waypoints: [
+      { col: 21, row: 14 },
+      { col: 21, row: 18 },
+      { col: 17, row: 18 },
+      { col: 17, row: 16 },
+      { col: 11, row: 16 },
+      { col: 17, row: 16 },
+      { col: 17, row: 12 },
+      { col: 21, row: 12 },
+    ],
+  },
+  {
+    id: 'patrol_north',
+    name: 'Oficial Méndez',
+    zoneLabel: 'Barrio Norte / Casa',
+    speed: 2.0,
+    visionRange: 4.5,
+    waypoints: [
+      { col: 5, row: 9 },
+      { col: 24, row: 9 },
+      { col: 19, row: 9 },
+      { col: 19, row: 13 },
+      { col: 15, row: 13 },
+      { col: 15, row: 16 },
+      { col: 5, row: 16 },
+    ],
+  },
+  {
+    id: 'patrol_west',
+    name: 'Oficial Ríos',
+    zoneLabel: 'Zona Oeste / Salida',
+    speed: 2.0,
+    visionRange: 4.5,
+    waypoints: [
+      { col: 2, row: 16 },
+      { col: 5, row: 16 },
+      { col: 5, row: 28 },
+      { col: 19, row: 28 },
+      { col: 19, row: 22 },
+      { col: 5, row: 22 },
+      { col: 5, row: 16 },
+    ],
+  },
+  {
+    id: 'patrol_east',
+    name: 'Oficial Castillo',
+    zoneLabel: 'Ruta Este / Buzones',
+    speed: 2.1,
+    visionRange: 5.0,
+    waypoints: [
+      { col: 32, row: 16 },
+      { col: 37, row: 16 },
+      { col: 32, row: 16 },
+      { col: 32, row: 9 },
+      { col: 24, row: 9 },
+      { col: 32, row: 9 },
+      { col: 32, row: 28 },
+      { col: 24, row: 28 },
+      { col: 32, row: 28 },
+    ],
+  },
+];

@@ -1,4 +1,5 @@
 import './ui/styles.css';
+import type { EdgeId } from './core/graph';
 import { Camera2D } from './render/camera';
 import { InteriorRenderer } from './render/interiorRenderer';
 import { GameRenderer, type HoverState } from './render/renderer';
@@ -20,10 +21,14 @@ import {
   deleteEdge,
   deleteNode,
   discoverPollitoFarm,
+  evaluateNetwork,
   getNodeAtCell,
   placeEdge,
   placeNode,
+  repairEdge,
   resetGameState,
+  upgradeEdge,
+  upgradeNodeDirect,
 } from './simulation/engine';
 import {
   enterNodeEnvironment,
@@ -33,12 +38,14 @@ import {
   moveInteriorPlayer,
 } from './simulation/interiors';
 import { getCell, tileCenterPx } from './simulation/map';
+import { loadGameState, saveGameState } from './simulation/persistence';
 import { createInitialGameState, type ToolMode } from './simulation/state';
 import {
   applyDialogueOption,
   getNearbyTownInteraction,
   interactInTown,
   moveTownPlayer,
+  updateTownPolice,
 } from './simulation/town';
 import { HudController } from './ui/hud';
 import { ModalController } from './ui/modals';
@@ -47,7 +54,10 @@ const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const hudRoot = document.getElementById('hud-root') as HTMLElement;
 
-const state = createInitialGameState();
+const state =
+  loadGameState((loaded) => {
+    loaded.analysis = evaluateNetwork(loaded);
+  }) ?? createInitialGameState();
 const camera = new Camera2D();
 const sprites = new SpriteRegistry();
 sprites.preloadAll();
@@ -72,6 +82,8 @@ let panStartX = 0;
 let panStartY = 0;
 let panInSelectMode = false;
 let panDownNodeId: string | null = null;
+let panDownEdgeId: EdgeId | null = null;
+let selectedEdgeId: EdgeId | null = null;
 let spaceHeld = false;
 const heldMoveKeys = new Set<string>();
 
@@ -93,20 +105,30 @@ function clearHeldInputs(): void {
   isPanning = false;
   panInSelectMode = false;
   panDownNodeId = null;
+  panDownEdgeId = null;
   spaceHeld = false;
   heldMoveKeys.clear();
   updateCanvasCursor();
 }
 
 function syncUi(): void {
+  if (selectedEdgeId && !state.edges.some((e) => e.id === selectedEdgeId)) {
+    selectedEdgeId = null;
+  }
+  if (state.selectedNodeId && !state.nodes.some((n) => n.id === state.selectedNodeId)) {
+    state.selectedNodeId = null;
+  }
   updateCanvasCursor();
-  hud.update(state);
+  hud.update(state, selectedEdgeId, modals.isLogisticsTreeOpen());
+  hud.updateTileTooltip(state, hover);
   modals.update(state);
 }
 
 function isUiOverlayOpen(): boolean {
   return (
+    state.introOpen ||
     state.carlitosPcOpen ||
+    modals.isLogisticsTreeOpen() ||
     state.graphModalOpen ||
     state.characterMenuOpen ||
     state.activeDialogue !== null
@@ -123,11 +145,12 @@ function switchView(target: 'town' | 'network'): void {
     state.previousViewMode = 'network';
     state.statusMessage =
       state.tutorialStep === 'visit_pollito'
-        ? 'Mapa de Red: haz doble clic en Finca de Pollito para entrar a su entorno.'
+        ? 'Mapa de Red: haz doble clic en Finca de Polla Joven para entrar a su entorno.'
         : state.analysis.connected
           ? 'Mapa de Red: entra a cualquier nodo (doble clic / E) o analiza grafos (Alt).'
           : 'Mapa de Red: conecta un Proveedor (s) -> Secadero -> Empaque -> Pueblo Capicúa (t).';
   } else {
+    selectedEdgeId = null;
     if (!enterNodeEnvironment(state, state.currentNodeId)) {
       state.viewMode = 'town';
       state.previousViewMode = 'town';
@@ -143,6 +166,7 @@ function triggerPrimaryInteract(): void {
     const res = interactInTown(state);
     if (res.handled) {
       if (isUiOverlayOpen()) clearHeldInputs();
+      saveGameState(state);
       syncUi();
     }
     return;
@@ -152,6 +176,7 @@ function triggerPrimaryInteract(): void {
     const res = interactInInterior(state);
     if (res.handled) {
       if (isUiOverlayOpen()) clearHeldInputs();
+      saveGameState(state);
       syncUi();
     }
     return;
@@ -160,6 +185,7 @@ function triggerPrimaryInteract(): void {
   if (state.viewMode === 'network' && state.selectedNodeId) {
     if (enterNodeEnvironment(state, state.selectedNodeId)) {
       clearHeldInputs();
+      saveGameState(state);
       syncUi();
     }
   }
@@ -177,9 +203,53 @@ hud = new HudController(hudRoot, {
     clearHeldInputs();
     syncUi();
   },
+  onOpenLogisticsTree: () => {
+    if (
+      state.introOpen ||
+      state.activeDialogue !== null ||
+      state.carlitosPcOpen ||
+      state.graphModalOpen ||
+      state.characterMenuOpen
+    ) {
+      return;
+    }
+    modals.toggleLogisticsTree(state);
+    if (isUiOverlayOpen()) clearHeldInputs();
+    syncUi();
+  },
   onSelectTool: (tool) => setTool(tool),
   onTogglePause: () => {
     state.paused = !state.paused;
+    syncUi();
+  },
+  onUpgradeNode: (nodeId, stat) => {
+    if (upgradeNodeDirect(state, nodeId, stat)) {
+      saveGameState(state);
+    }
+    syncUi();
+  },
+  onEnterNode: (nodeId) => {
+    if (enterNodeEnvironment(state, nodeId)) {
+      clearHeldInputs();
+      saveGameState(state);
+      syncUi();
+    }
+  },
+  onUpgradeEdge: (edgeId, nextKind) => {
+    if (upgradeEdge(state, edgeId, nextKind)) {
+      saveGameState(state);
+    }
+    syncUi();
+  },
+  onRepairEdge: (edgeId) => {
+    if (repairEdge(state, edgeId)) {
+      saveGameState(state);
+    }
+    syncUi();
+  },
+  onClearSelection: () => {
+    state.selectedNodeId = null;
+    selectedEdgeId = null;
     syncUi();
   },
   onDebugAction: (action) => {
@@ -216,6 +286,7 @@ hud = new HudController(hudRoot, {
         enterNodeEnvironment(state, POLLITO_NODE_ID);
         break;
     }
+    saveGameState(state);
     syncUi();
   },
   onFitView: () => fitCamera(),
@@ -226,6 +297,7 @@ modals = new ModalController(hudRoot, sprites, {
     if (isUiOverlayOpen()) {
       clearHeldInputs();
     }
+    saveGameState(state);
     syncUi();
   },
   onShowAltInNetwork: () => {
@@ -239,6 +311,7 @@ modals = new ModalController(hudRoot, sprites, {
   },
   onFitView: () => fitCamera(),
   onReset: () => {
+    selectedEdgeId = null;
     resetGameState(state);
     clearHeldInputs();
     fitCamera();
@@ -271,11 +344,12 @@ function updateHoverFromMouse(clientX: number, clientY: number): void {
   const cell = getCell(state.map, col, row);
   hover.cell = cell ? { col, row } : null;
 
+  const nodeHitRadius = Math.max(28, 22 / camera.zoom);
   let hitNodeId = null;
   for (const node of state.nodes) {
     if (!node.discovered) continue;
     const c = tileCenterPx(node.col, node.row, state.map.tileSize);
-    if (Math.hypot(world.x - c.x, world.y - c.y) <= 22) {
+    if (Math.hypot(world.x - c.x, world.y - c.y) <= nodeHitRadius) {
       hitNodeId = node.id;
       break;
     }
@@ -287,7 +361,16 @@ function updateHoverFromMouse(clientX: number, clientY: number): void {
 
   hover.nodeId = hitNodeId;
   hover.edgeId = hitNodeId ? null : networkRenderer.hitTestEdge(world.x, world.y, 13 / camera.zoom);
+  hud.updateTileTooltip(state, hover);
 }
+
+canvas.addEventListener('mouseleave', () => {
+  hover.cell = null;
+  hover.nodeId = null;
+  hover.edgeId = null;
+  hover.worldPos = null;
+  hud.updateTileTooltip(state, hover);
+});
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -305,6 +388,7 @@ canvas.addEventListener('mousedown', (e) => {
     panStartY = e.clientY;
     panInSelectMode = e.button === 0 && !spaceHeld && state.activeTool === 'select';
     panDownNodeId = hover.nodeId;
+    panDownEdgeId = hover.edgeId;
     canvas.style.cursor = 'grabbing';
     return;
   }
@@ -313,9 +397,10 @@ canvas.addEventListener('mousedown', (e) => {
 
   const tool = state.activeTool;
 
-  if (tool === 'source' || tool === 'dryer' || tool === 'packer') {
+  if (tool === 'dryer' || tool === 'packer') {
     if (hover.cell) {
-      placeNode(state, tool, hover.cell.col, hover.cell.row);
+      const res = placeNode(state, tool, hover.cell.col, hover.cell.row);
+      if (res.ok) saveGameState(state);
       syncUi();
     }
     return;
@@ -338,6 +423,7 @@ canvas.addEventListener('mousedown', (e) => {
       const fromId = state.selectedEdgeStartNodeId;
       const res = placeEdge(state, fromId, hover.nodeId, 'trail');
       state.selectedEdgeStartNodeId = res.ok ? null : fromId;
+      if (res.ok) saveGameState(state);
       syncUi();
     }
     return;
@@ -345,10 +431,18 @@ canvas.addEventListener('mousedown', (e) => {
 
   if (tool === 'delete') {
     if (hover.nodeId) {
-      deleteNode(state, hover.nodeId);
+      if (deleteNode(state, hover.nodeId)) {
+        hover.nodeId = null;
+        saveGameState(state);
+      }
       syncUi();
     } else if (hover.edgeId) {
-      deleteEdge(state, hover.edgeId);
+      const deletedId = hover.edgeId;
+      if (deleteEdge(state, deletedId)) {
+        if (selectedEdgeId === deletedId) selectedEdgeId = null;
+        hover.edgeId = null;
+        saveGameState(state);
+      }
       syncUi();
     }
   }
@@ -360,6 +454,7 @@ canvas.addEventListener('dblclick', (e) => {
   if (hover.nodeId) {
     if (enterNodeEnvironment(state, hover.nodeId)) {
       clearHeldInputs();
+      saveGameState(state);
       syncUi();
     }
   }
@@ -381,14 +476,25 @@ window.addEventListener('mouseup', (e) => {
     const movedPx = Math.hypot(e.clientX - panStartX, e.clientY - panStartY);
     const shouldSelect = panInSelectMode && movedPx < 5;
     const targetNodeId = panDownNodeId;
+    const targetEdgeId = panDownEdgeId;
 
     isPanning = false;
     panInSelectMode = false;
     panDownNodeId = null;
+    panDownEdgeId = null;
     updateCanvasCursor();
 
     if (shouldSelect && state.viewMode === 'network' && !isUiOverlayOpen()) {
-      state.selectedNodeId = targetNodeId;
+      if (targetNodeId) {
+        state.selectedNodeId = targetNodeId;
+        selectedEdgeId = null;
+      } else if (targetEdgeId) {
+        state.selectedNodeId = null;
+        selectedEdgeId = targetEdgeId;
+      } else {
+        state.selectedNodeId = null;
+        selectedEdgeId = null;
+      }
       syncUi();
     }
   }
@@ -450,6 +556,19 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (state.introOpen) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      modals.skipIntro(state);
+      return;
+    }
+    if ((e.code === 'Space' || e.key === 'Enter') && !e.repeat) {
+      e.preventDefault();
+      modals.advanceIntro(state);
+    }
+    return;
+  }
+
   if (e.key === 'Escape') {
     if (state.activeDialogue) {
       state.activeDialogue = null;
@@ -458,6 +577,11 @@ window.addEventListener('keydown', (e) => {
     }
     if (state.carlitosPcOpen) {
       state.carlitosPcOpen = false;
+      syncUi();
+      return;
+    }
+    if (modals.isLogisticsTreeOpen()) {
+      modals.closeLogisticsTree(state);
       syncUi();
       return;
     }
@@ -478,6 +602,7 @@ window.addEventListener('keydown', (e) => {
     }
     state.selectedEdgeStartNodeId = null;
     state.selectedNodeId = null;
+    selectedEdgeId = null;
     state.altLocked = false;
     syncUi();
     return;
@@ -494,12 +619,17 @@ window.addEventListener('keydown', (e) => {
     if (optIdx >= 0 && dlg.options[optIdx]) {
       applyDialogueOption(state, dlg.options[optIdx].id);
       if (isUiOverlayOpen()) clearHeldInputs();
+      saveGameState(state);
       syncUi();
     }
     return;
   }
 
-  if (state.carlitosPcOpen) {
+  if (state.carlitosPcOpen || modals.isLogisticsTreeOpen()) {
+    if ((e.key === 'l' || e.key === 'L') && !e.repeat && modals.isLogisticsTreeOpen()) {
+      modals.closeLogisticsTree(state);
+      syncUi();
+    }
     return;
   }
 
@@ -573,28 +703,35 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if ((e.key === 'l' || e.key === 'L') && !e.repeat) {
+    if (!isUiOverlayOpen()) {
+      modals.openLogisticsTree(state);
+      clearHeldInputs();
+      syncUi();
+    }
+    return;
+  }
+
   if (state.viewMode !== 'network') {
     return;
   }
 
   switch (e.key) {
     case '1':
-      setTool('source');
-      break;
-    case '2':
       setTool('dryer');
       break;
-    case '3':
+    case '2':
       setTool('packer');
       break;
-    case '4':
+    case '3':
       setTool('trail');
       break;
-    case '5':
-    case '6':
+    case '4':
       setTool('delete');
       break;
     case '0':
+    case 's':
+    case 'S':
       setTool('select');
       break;
   }
@@ -624,6 +761,8 @@ window.addEventListener('blur', () => {
 window.addEventListener('resize', () => {
   fitCamera();
 });
+
+window.addEventListener('beforeunload', () => saveGameState(state));
 
 fitCamera();
 syncUi();
@@ -659,9 +798,15 @@ function frame(now: number): void {
         switchView('network');
         fitCamera();
       } else {
+        let policeUpdatedHud = false;
+        if (!state.paused) {
+          const prevSuspicion = state.town.suspicion;
+          updateTownPolice(state, dt);
+          policeUpdatedHud = state.town.suspicion !== prevSuspicion;
+        }
         const nearbyId = getNearbyTownInteraction(state)?.id ?? '';
         const key = `town:${nearbyId}`;
-        if (key !== lastNearbyKey) {
+        if (key !== lastNearbyKey || policeUpdatedHud) {
           lastNearbyKey = key;
           hud.update(state);
         }
@@ -687,6 +832,7 @@ function frame(now: number): void {
 
   const cycleFinished = advanceSimulation(state, dt);
   if (cycleFinished) {
+    saveGameState(state);
     syncUi();
   }
 
@@ -695,7 +841,7 @@ function frame(now: number): void {
   } else if (state.viewMode === 'interior') {
     interiorRenderer.render(ctx, canvas, state, sprites, elapsedSec);
   } else {
-    networkRenderer.render(ctx, canvas, camera, state, hover, elapsedSec, sprites);
+    networkRenderer.render(ctx, canvas, camera, state, hover, elapsedSec, sprites, selectedEdgeId);
   }
 
   requestAnimationFrame(frame);
