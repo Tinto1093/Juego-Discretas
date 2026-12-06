@@ -41,7 +41,7 @@ export const WEB_BRANCH_META: Record<WebBranchId, WebBranchMeta> = {
   dark_clearnet: {
     id: 'dark_clearnet',
     name: 'Dark Web → Clearnet',
-    accentColor: '#22D3EE',
+    accentColor: '#C084FC',
   },
   cripto_lavado: {
     id: 'cripto_lavado',
@@ -51,7 +51,7 @@ export const WEB_BRANCH_META: Record<WebBranchId, WebBranchMeta> = {
   opsec_anon: {
     id: 'opsec_anon',
     name: 'OpSec / Anonimato',
-    accentColor: '#00FF66',
+    accentColor: '#FB7185',
   },
   logistica_red: {
     id: 'logistica_red',
@@ -59,6 +59,10 @@ export const WEB_BRANCH_META: Record<WebBranchId, WebBranchMeta> = {
     accentColor: '#38BDF8',
   },
 };
+
+export function getWebNodeImagePath(nodeId: string): string {
+  return `./assets/web-tree/${nodeId}.png`;
+}
 
 export const WEB_DAG_NODES: WebUpgradeNode[] = [
   // Columna 1: Dark Web -> Clearnet (6 nodos)

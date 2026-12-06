@@ -884,8 +884,8 @@ table {
 
 /* R4: Árbol de Progresión Hacker (4 columnas verticales) */
 .pc-modal.hacker-modal {
-  width: min(1040px, 96vw);
-  max-height: 92vh;
+  width: min(1240px, 97vw);
+  max-height: 95vh;
   background: #05090C;
   border: 2px solid #00FF66;
   box-shadow:
@@ -903,7 +903,7 @@ table {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 14px;
+  padding: 10px 16px;
   background: #0B141A;
   border-bottom: 2px solid #00FF66;
 }
@@ -911,23 +911,19 @@ table {
 .hacker-title-wrap {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .hacker-prompt {
-  font-size: 14.5px;
+  font-size: 16px;
   font-weight: 700;
   color: #00FF66;
   letter-spacing: 0.03em;
 }
 
-.hacker-stats-line {
-  font-size: 11.5px;
+.hacker-subtitle {
+  font-size: 12px;
   color: #94A3B8;
-}
-
-.hacker-stats-line strong {
-  color: #22D3EE;
 }
 
 .hacker-btn {
@@ -987,9 +983,9 @@ table {
 
 .hacker-columns-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(228px, 1fr));
-  gap: 10px;
-  padding: 10px 12px;
+  grid-template-columns: repeat(4, minmax(264px, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
   background: #05090C;
   overflow-x: auto;
   overflow-y: auto;
@@ -997,28 +993,30 @@ table {
 
 .hacker-col {
   background: #0B141A;
-  border: 1.5px solid #1E293B;
+  border: 1.5px solid color-mix(in srgb, var(--branch-accent, #22D3EE) 42%, #1E293B);
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--branch-accent, #22D3EE) 6%, transparent);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 
 .hacker-col-header {
-  background: #0F1C24;
-  border-bottom: 1.5px solid var(--branch-accent, #22D3EE);
+  background: color-mix(in srgb, var(--branch-accent, #22D3EE) 12%, #0B141A);
+  border-bottom: 2px solid var(--branch-accent, #22D3EE);
   color: var(--branch-accent, #22D3EE);
   text-align: center;
-  padding: 7px 6px;
-  font-size: 12.5px;
+  padding: 9px 8px;
+  font-size: 13.5px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
+  text-shadow: 0 0 8px color-mix(in srgb, var(--branch-accent, #22D3EE) 35%, transparent);
 }
 
 .hacker-col-tree {
   position: relative;
-  width: 228px;
-  height: 236px;
-  margin: 4px auto;
+  width: 264px;
+  height: 274px;
+  margin: 8px auto;
   flex-shrink: 0;
 }
 
@@ -1035,49 +1033,51 @@ table {
   position: absolute;
   transform: translate(-50%, -50%);
   z-index: 2;
-  padding: 2px;
+  padding: 3px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   cursor: pointer;
   background: #071015;
   border: 2px solid #334155;
   color: #94A3B8;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .hacker-node.root {
-  width: 42px;
-  height: 42px;
+  width: 58px;
+  height: 58px;
 }
 
 .hacker-node.sub {
-  width: 40px;
-  height: 40px;
+  width: 54px;
+  height: 54px;
 }
 
 .hacker-node:hover {
-  border-color: #22D3EE;
+  transform: translate(-50%, -50%) scale(1.07);
+  border-color: var(--branch-accent, #22D3EE);
   color: #FFFFFF;
 }
 
 .hacker-node.unlocked {
-  border-color: #00FF66;
-  background: #072216;
-  color: #00FF66;
-  box-shadow: 0 0 8px rgba(0, 255, 102, 0.22);
+  border-color: var(--branch-accent, #22D3EE);
+  background: color-mix(in srgb, var(--branch-accent, #22D3EE) 18%, #071015);
+  color: var(--branch-accent, #22D3EE);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--branch-accent, #22D3EE) 38%, transparent);
 }
 
 .hacker-node.available {
-  border-color: #22D3EE;
-  background: #091E28;
-  color: #E0F2FE;
-  box-shadow: 0 0 8px rgba(34, 211, 238, 0.26);
+  border-color: var(--branch-accent, #22D3EE);
+  background: color-mix(in srgb, var(--branch-accent, #22D3EE) 8%, #09151D);
+  color: #F8FAFC;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--branch-accent, #22D3EE) 28%, transparent);
 }
 
 .hacker-node.affordable-locked {
-  border-color: var(--branch-accent, #F59E0B);
+  border-color: color-mix(in srgb, var(--branch-accent, #F59E0B) 65%, #334155);
   color: #CBD5E1;
 }
 
@@ -1085,7 +1085,11 @@ table {
   border-color: #1E293B;
   background: #070C10;
   color: #64748B;
-  opacity: 0.78;
+  opacity: 0.72;
+}
+
+.hacker-node.locked .hacker-node-img {
+  filter: grayscale(0.7) brightness(0.75);
 }
 
 .hacker-node.selected {
@@ -1093,15 +1097,21 @@ table {
   outline-offset: 2px;
 }
 
-.hacker-node-code {
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.03em;
+.hacker-node-img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.hacker-node.root .hacker-node-img {
+  width: 34px;
+  height: 34px;
 }
 
 .hacker-node-status {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 1;
 }
@@ -1154,68 +1164,132 @@ table {
 .hacker-terminal-bar {
   background: #0B141A;
   border-top: 2px solid #00FF66;
-  padding: 9px 14px;
+  padding: 12px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
 }
 
-.hacker-terminal-info {
+.hacker-bottom-stats {
   flex: 1;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
   min-width: 0;
 }
 
-.hacker-terminal-head {
+.hacker-stat-box {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 13px;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 16px;
+  border-right: 1px solid #1E293B;
 }
 
-.hacker-term-code {
+.hacker-stat-box.bonuses {
+  border-right: none;
+  padding-right: 0;
+  flex: 1;
+  min-width: 220px;
+}
+
+.hacker-stat-label {
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #94A3B8;
 }
 
-.hacker-term-name {
-  color: #F8FAFC;
-}
-
-.hacker-term-branch {
-  font-size: 11.5px;
-}
-
-.hacker-term-cost {
-  font-size: 12px;
+.hacker-stat-value {
+  font-size: 21px;
   font-weight: 700;
-  color: #F59E0B;
+  line-height: 1.1;
 }
 
-.hacker-term-cost.ok {
+.hacker-stat-value.money {
   color: #00FF66;
 }
 
-.hacker-term-desc {
-  font-size: 12px;
-  color: #CBD5E1;
-  line-height: 1.3;
+.hacker-stat-value.rep {
+  color: #FACC15;
 }
 
-.hacker-term-meta {
+.hacker-stat-value.nodes {
+  color: #38BDF8;
+}
+
+.hacker-stat-bonuses {
+  font-size: 15px;
+  font-weight: 700;
+  color: #E2E8F0;
+  line-height: 1.25;
+}
+
+.hacker-leaf-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  width: min(300px, 85vw);
+  background: #071015;
+  border: 2px solid #22D3EE;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.85);
+  padding: 10px 12px;
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
+  color: #E2E8F0;
+  font-family: 'Courier New', ui-monospace, var(--font-pixel), monospace;
 }
 
-.hacker-term-effects {
+.hacker-leaf-tooltip[hidden] {
+  display: none;
+}
+
+.hacker-tt-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hacker-tt-title {
+  font-size: 14px;
+  color: #F8FAFC;
+}
+
+.hacker-tt-branch {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.hacker-tt-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #CBD5E1;
+}
+
+.hacker-tt-effects {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.hacker-tt-prereqs {
+  font-size: 11px;
+  color: #94A3B8;
+}
+
+.hacker-tt-status {
+  font-size: 12px;
+  font-weight: 700;
+  color: #F59E0B;
+  border-top: 1px solid #1E293B;
+  padding-top: 4px;
+}
+
+.hacker-tt-status.avail {
+  color: #38BDF8;
 }
 
 .hacker-effect-pill {
