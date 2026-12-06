@@ -34,13 +34,19 @@ import {
   NODE_SPECS,
   PACKER_BASE_QUALITY_BONUS,
   POLLITO_BASE_QUALITY,
+  POLLITO_NODE_ID,
   REFUND_RATIO,
   RESTAURANT_UNLOCK_REPUTATION,
   SHIPPING_COST_PER_WEIGHT,
   SUSPICION_FINE_AMOUNT,
   type NodeKind,
 } from './constants';
-import { computeEdgeMetrics, getCell } from './map';
+import {
+  computeEdgeMetrics,
+  getBiomeBonusForNode,
+  getCell,
+  getMushroomSpecForTerrain,
+} from './map';
 import {
   createInitialGameState,
   type CustomerReview,
@@ -112,22 +118,15 @@ export function canPlaceNode(
   col: number,
   row: number,
 ): ActionValidation {
+  if (kind === 'market') {
+    return { ok: false, reason: 'La mercancía sale únicamente por Pueblo Capicúa.' };
+  }
   const cell = getCell(state.map, col, row);
   if (!cell) {
     return { ok: false, reason: 'Fuera de los límites del mapa.' };
   }
   if (getNodeAtCell(state, col, row)) {
     return { ok: false, reason: 'Esa celda ya tiene una instalación.' };
-  }
-
-  if (kind === 'source' && !cell.isSourceZone) {
-    return { ok: false, reason: 'El Bosque (s) debe colocarse en la zona de bosque oeste.' };
-  }
-  if (kind === 'market' && !cell.isMarketZone) {
-    return { ok: false, reason: 'El Mercado (t) debe colocarse en la zona comercial este.' };
-  }
-  if ((kind === 'dryer' || kind === 'packer') && (cell.isSourceZone || cell.isMarketZone)) {
-    return { ok: false, reason: 'Secaderos y Empaques van en el valle central.' };
   }
 
   const cost = NODE_SPECS[kind].cost;
@@ -143,7 +142,7 @@ export function isValidStageLink(fromKind: NodeKind, toKind: NodeKind): ActionVa
     return { ok: false, reason: 'El Mercado (t) es sumidero: no puede tener salidas.' };
   }
   if (toKind === 'source') {
-    return { ok: false, reason: 'El Bosque (s) es fuente: no recibe entradas.' };
+    return { ok: false, reason: 'El Proveedor (s) es fuente: no recibe entradas.' };
   }
 
   const validPairs: Record<NodeKind, NodeKind[]> = {
@@ -155,10 +154,13 @@ export function isValidStageLink(fromKind: NodeKind, toKind: NodeKind): ActionVa
 
   if (!validPairs[fromKind].includes(toKind)) {
     if (fromKind === 'source' && toKind !== 'dryer') {
-      return { ok: false, reason: 'Los hongos del Bosque deben pasar primero por un Secadero.' };
+      return { ok: false, reason: 'Los hongos del Proveedor deben pasar primero por un Secadero.' };
     }
     if (fromKind === 'dryer' && toKind === 'market') {
-      return { ok: false, reason: 'El producto seco debe pasar por Empaque antes del Mercado.' };
+      return {
+        ok: false,
+        reason: 'El producto seco debe pasar por Empaque antes de llegar a Pueblo Capicúa.',
+      };
     }
     return { ok: false, reason: 'Conexión logística no válida entre esas etapas.' };
   }
@@ -196,11 +198,17 @@ export function canPlaceEdge(
     };
   }
 
+  const originTerrain =
+    fromNode.kind === 'source'
+      ? getCell(state.map, fromNode.col, fromNode.row)?.terrain
+      : undefined;
+
   const metrics = computeEdgeMetrics(
     state.map,
     { col: fromNode.col, row: fromNode.row },
     { col: toNode.col, row: toNode.row },
     kind,
+    originTerrain,
   );
 
   if (state.budget < metrics.buildCost) {
@@ -223,8 +231,14 @@ export function computeNetworkQuality(
   state: GameState,
   edgeFlows: Map<EdgeId, number>,
 ): number {
-  const sources = state.nodes.filter((n) => n.kind === 'source');
-  const markets = state.nodes.filter((n) => n.kind === 'market');
+  const activeNodes = state.nodes.filter((n) => n.discovered);
+  const activeIds = new Set(activeNodes.map((n) => n.id));
+  const activeEdges = state.edges.filter(
+    (e) => activeIds.has(e.from) && activeIds.has(e.to),
+  );
+
+  const sources = activeNodes.filter((n) => n.kind === 'source');
+  const markets = activeNodes.filter((n) => n.kind === 'market');
   if (sources.length === 0 || markets.length === 0) {
     return 0;
   }
@@ -233,12 +247,12 @@ export function computeNetworkQuality(
   const outgoing = new Map<NodeId, SimEdge[]>();
   const incoming = new Map<NodeId, SimEdge[]>();
 
-  for (const node of state.nodes) {
+  for (const node of activeNodes) {
     nodeById.set(node.id, node);
     outgoing.set(node.id, []);
     incoming.set(node.id, []);
   }
-  for (const edge of state.edges) {
+  for (const edge of activeEdges) {
     outgoing.get(edge.from)?.push(edge);
     incoming.get(edge.to)?.push(edge);
   }
@@ -268,7 +282,7 @@ export function computeNetworkQuality(
     return 0;
   }
 
-  const reachableNodes = state.nodes
+  const reachableNodes = activeNodes
     .filter((n) => hopDist.has(n.id))
     .sort((a, b) => {
       const stageDiff = NODE_SPECS[a.kind].stage - NODE_SPECS[b.kind].stage;
@@ -282,10 +296,22 @@ export function computeNetworkQuality(
   const nodeQuality = new Map<NodeId, number>();
 
   for (const node of reachableNodes) {
+    const cell = getCell(state.map, node.col, node.row);
+    const biomeQualityBonus = cell
+      ? getBiomeBonusForNode(cell.terrain, node.kind).qualityBonus
+      : 0;
+
     if (node.kind === 'source') {
+      const mushroom = cell
+        ? getMushroomSpecForTerrain(cell.terrain)
+        : getMushroomSpecForTerrain('forest');
       nodeQuality.set(
         node.id,
-        clamp(POLLITO_BASE_QUALITY + node.qualityLevel * NODE_QUALITY_STEP, 0, 100),
+        clamp(
+          mushroom.baseQuality + node.qualityLevel * NODE_QUALITY_STEP + biomeQualityBonus,
+          0,
+          100,
+        ),
       );
       continue;
     }
@@ -329,12 +355,14 @@ export function computeNetworkQuality(
       q =
         avgIn +
         (hasIncomingFromSource ? DRYER_BASE_QUALITY_BONUS : 0) +
-        node.qualityLevel * NODE_QUALITY_STEP;
+        node.qualityLevel * NODE_QUALITY_STEP +
+        biomeQualityBonus;
     } else if (node.kind === 'packer') {
       q =
         avgIn +
         (hasIncomingFromDryer ? PACKER_BASE_QUALITY_BONUS : 0) +
-        node.qualityLevel * NODE_QUALITY_STEP;
+        node.qualityLevel * NODE_QUALITY_STEP +
+        biomeQualityBonus;
     } else if (node.kind === 'market') {
       q =
         avgIn +
@@ -368,6 +396,82 @@ export function computeNetworkQuality(
       : arithMarketQuality / reachableMarkets.length;
 
   return clamp(Math.round(aggregated), 0, 100);
+}
+
+export function computeNetworkPriceMultiplier(
+  state: GameState,
+  edgeFlows: Map<EdgeId, number>,
+): number {
+  const activeNodes = state.nodes.filter((n) => n.discovered);
+  const activeIds = new Set(activeNodes.map((n) => n.id));
+  const activeEdges = state.edges.filter(
+    (e) => activeIds.has(e.from) && activeIds.has(e.to),
+  );
+
+  const sources = activeNodes.filter((n) => n.kind === 'source');
+  const markets = activeNodes.filter((n) => n.kind === 'market');
+  if (sources.length === 0 || markets.length === 0) {
+    return 1;
+  }
+
+  const incoming = new Map<NodeId, SimEdge[]>();
+  const outgoing = new Map<NodeId, SimEdge[]>();
+  for (const node of activeNodes) {
+    incoming.set(node.id, []);
+    outgoing.set(node.id, []);
+  }
+  for (const edge of activeEdges) {
+    incoming.get(edge.to)?.push(edge);
+    outgoing.get(edge.from)?.push(edge);
+  }
+
+  // Reverse BFS from discovered markets to find all nodes that can reach a market
+  const canReachMarket = new Set<NodeId>();
+  const queue: NodeId[] = [];
+  for (const mkt of markets) {
+    canReachMarket.add(mkt.id);
+    queue.push(mkt.id);
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const v = queue[head++];
+    for (const edge of incoming.get(v) ?? []) {
+      if (!canReachMarket.has(edge.from)) {
+        canReachMarket.add(edge.from);
+        queue.push(edge.from);
+      }
+    }
+  }
+
+  const reachableSources = sources.filter((s) => canReachMarket.has(s.id));
+  if (reachableSources.length === 0) {
+    return 1;
+  }
+
+  let totalOutFlow = 0;
+  let weightedPriceSum = 0;
+  let arithPriceSum = 0;
+
+  for (const src of reachableSources) {
+    const cell = getCell(state.map, src.col, src.row);
+    const spec = cell
+      ? getMushroomSpecForTerrain(cell.terrain)
+      : getMushroomSpecForTerrain('forest');
+    const outFlow = (outgoing.get(src.id) ?? []).reduce(
+      (sum, e) => sum + (edgeFlows.get(e.id) ?? 0),
+      0,
+    );
+    if (outFlow > 0) {
+      totalOutFlow += outFlow;
+      weightedPriceSum += outFlow * spec.priceMultiplier;
+    }
+    arithPriceSum += spec.priceMultiplier;
+  }
+
+  return totalOutFlow > 0
+    ? weightedPriceSum / totalOutFlow
+    : arithPriceSum / reachableSources.length;
 }
 
 export function evaluateQualityReview(
@@ -432,9 +536,23 @@ export function applyReviewToReputation(
   return round2(clamp(currentRep + delta, MIN_REPUTATION, MAX_REPUTATION));
 }
 
+export function getEffectiveEdgeCapacity(state: GameState, edge: SimEdge): number {
+  const fromNode = getNodeById(state, edge.from);
+  if (!fromNode) return edge.capacity;
+  const cell = getCell(state.map, fromNode.col, fromNode.row);
+  const biomeCap = cell ? getBiomeBonusForNode(cell.terrain, fromNode.kind).capacityBonus : 0;
+  return edge.capacity + biomeCap;
+}
+
 export function evaluateNetwork(state: GameState): NetworkAnalysis {
+  const activeNodes = state.nodes.filter((n) => n.discovered);
+  const activeNodeIds = new Set(activeNodes.map((n) => n.id));
+  const activeEdges = state.edges.filter(
+    (e) => activeNodeIds.has(e.from) && activeNodeIds.has(e.to),
+  );
+
   const playerGraph = new Graph();
-  for (const node of state.nodes) {
+  for (const node of activeNodes) {
     playerGraph.addNode({
       id: node.id,
       label: node.label,
@@ -442,19 +560,19 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
       y: node.row,
     });
   }
-  for (const edge of state.edges) {
+  for (const edge of activeEdges) {
     playerGraph.addEdge({
       id: edge.id,
       from: edge.from,
       to: edge.to,
       weight: edge.weight,
-      capacity: edge.capacity,
+      capacity: getEffectiveEdgeCapacity(state, edge),
       kind: edge.kind,
     });
   }
 
-  const sources = state.nodes.filter((n) => n.kind === 'source');
-  const markets = state.nodes.filter((n) => n.kind === 'market');
+  const sources = activeNodes.filter((n) => n.kind === 'source');
+  const markets = activeNodes.filter((n) => n.kind === 'market');
   const hasSourceAndMarket = sources.length > 0 && markets.length > 0;
 
   // 1. Dijkstra: mejor ruta dirigida desde cualquier fuente (s) hacia cualquier mercado (t)
@@ -516,7 +634,7 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
     const ek = runEdmondsKarp(flowGraph, SUPER_SOURCE, SUPER_SINK);
     maxFlow = ek.maxFlow;
 
-    for (const edge of state.edges) {
+    for (const edge of activeEdges) {
       edgeFlows.set(edge.id, ek.edgeFlows.get(edge.id) ?? 0);
       if (ek.saturatedEdgeIds.has(edge.id)) {
         saturatedEdgeIds.add(edge.id);
@@ -526,7 +644,7 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
       }
     }
 
-    for (const node of state.nodes) {
+    for (const node of activeNodes) {
       if (ek.minCutS.has(node.id)) {
         minCutS.add(node.id);
       } else {
@@ -541,18 +659,18 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
 
   // 3. Kruskal MST sobre proyección no dirigida para evaluar eficiencia de infraestructura
   const builtMst = runKruskalMST(playerGraph);
-  const totalBuiltWeight = state.edges.reduce((acc, e) => acc + e.weight, 0);
+  const totalBuiltWeight = activeEdges.reduce((acc, e) => acc + e.weight, 0);
 
   let theoreticalMstWeight = 0;
-  if (state.nodes.length >= 2) {
+  if (activeNodes.length >= 2) {
     const completeGraph = new Graph();
-    for (const node of state.nodes) {
+    for (const node of activeNodes) {
       completeGraph.addNode({ id: node.id });
     }
-    for (let i = 0; i < state.nodes.length; i++) {
-      for (let j = i + 1; j < state.nodes.length; j++) {
-        const a = state.nodes[i];
-        const b = state.nodes[j];
+    for (let i = 0; i < activeNodes.length; i++) {
+      for (let j = i + 1; j < activeNodes.length; j++) {
+        const a = activeNodes[i];
+        const b = activeNodes[j];
         const m = computeEdgeMetrics(
           state.map,
           { col: a.col, row: a.row },
@@ -572,7 +690,7 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
   }
 
   let infraEfficiencyPct: number | null = null;
-  if (state.nodes.length >= 2 && builtMst.isSpanning && totalBuiltWeight > 0) {
+  if (activeNodes.length >= 2 && builtMst.isSpanning && totalBuiltWeight > 0) {
     infraEfficiencyPct = Math.min(
       100,
       Math.round((theoreticalMstWeight / totalBuiltWeight) * 100),
@@ -582,9 +700,13 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
   const webEffects = computeWebEffects(state.unlockedWebNodes);
   const productQuality = connected ? computeNetworkQuality(state, edgeFlows) : 0;
   const qualityMultiplier = getQualityPriceMultiplier(productQuality);
+  const varietyPriceMultiplier = connected
+    ? computeNetworkPriceMultiplier(state, edgeFlows)
+    : 1;
   const rawSalePrice =
     (BASE_SALE_PRICE + webEffects.priceBonus + (state.reputation - 3.0) * 0.8) *
-    qualityMultiplier;
+    qualityMultiplier *
+    varietyPriceMultiplier;
   const effectiveSalePrice = connected ? round1(rawSalePrice) : 0;
 
   const baseShippingPenalty = connected
@@ -594,6 +716,10 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
   const marginPerUnit = connected
     ? Math.max(MIN_MARGIN_PER_UNIT, round1(effectiveSalePrice - shippingPenalty))
     : 0;
+
+  if (connected && state.tutorialStep === 'connect_network') {
+    state.tutorialStep = 'completed';
+  }
 
   return {
     hasSourceAndMarket,
@@ -647,10 +773,24 @@ export function placeNode(
     label,
     qualityLevel: 0,
     capacityLevel: 0,
+    environmentKind: kind,
+    discovered: true,
   });
   state.budget -= spec.cost;
   state.analysis = evaluateNetwork(state);
-  state.statusMessage = `${spec.name} (${label}) construido (-${spec.cost}).`;
+  if (kind === 'market') {
+    return { ok: false, reason: 'La mercancía sale únicamente por Pueblo Capicúa.' };
+  }
+  const cell = getCell(state.map, col, row);
+  if (kind === 'source' && cell) {
+    const mushroom = getMushroomSpecForTerrain(cell.terrain);
+    state.statusMessage = `${spec.name} (${label}) construido (-$${spec.cost}) · Hongo ${mushroom.name} (${mushroom.baseQuality}% cal., peso ×${mushroom.transportWeightFactor})`;
+  } else {
+    const biome = cell ? getBiomeBonusForNode(cell.terrain, kind) : null;
+    state.statusMessage = biome?.label
+      ? `${spec.name} (${label}) construido (-$${spec.cost}) · ${biome.label}`
+      : `${spec.name} (${label}) construido (-$${spec.cost}).`;
+  }
   return { ok: true };
 }
 
@@ -703,6 +843,10 @@ export function deleteNode(state: GameState, nodeId: NodeId): boolean {
   if (idx === -1) return false;
 
   const node = state.nodes[idx];
+  if (node.fixed) {
+    state.statusMessage = `No puedes borrar ${node.label}: es un entorno principal.`;
+    return false;
+  }
   const incidentEdges = state.edges.filter((e) => e.from === nodeId || e.to === nodeId);
   let refund = Math.round(NODE_SPECS[node.kind].cost * REFUND_RATIO);
   for (const edge of incidentEdges) {
@@ -736,6 +880,25 @@ export function deleteEdge(state: GameState, edgeId: EdgeId): boolean {
   return true;
 }
 
+export function discoverPollitoFarm(state: GameState): ActionValidation {
+  const pollitoNode = getNodeById(state, POLLITO_NODE_ID);
+  if (!pollitoNode) {
+    return { ok: false, reason: 'Nodo Finca de Pollito no encontrado.' };
+  }
+
+  pollitoNode.discovered = true;
+  if (!state.unlockedWebNodes.includes('prov_pollito')) {
+    state.unlockedWebNodes.push('prov_pollito');
+  }
+  if (state.tutorialStep === 'talk_carlitos' || state.tutorialStep === 'discover_pollito') {
+    state.tutorialStep = 'visit_pollito';
+  }
+  state.analysis = evaluateNetwork(state);
+  state.statusMessage =
+    '¡Finca de Pollito descubierta! Pulsa [Tab] para verla en el Mapa de Red y entrar a su nodo.';
+  return { ok: true };
+}
+
 export function unlockWebUpgrade(state: GameState, nodeId: string): ActionValidation {
   const check = canUnlockWebNode(state.unlockedWebNodes, nodeId, state.budget);
   if (!check.ok) {
@@ -750,6 +913,16 @@ export function unlockWebUpgrade(state: GameState, nodeId: string): ActionValida
 
   state.budget -= node.cost;
   state.unlockedWebNodes.push(nodeId);
+
+  if (nodeId === 'prov_pollito') {
+    const pollitoNode = getNodeById(state, POLLITO_NODE_ID);
+    if (pollitoNode && !pollitoNode.discovered) {
+      pollitoNode.discovered = true;
+      if (state.tutorialStep === 'talk_carlitos' || state.tutorialStep === 'discover_pollito') {
+        state.tutorialStep = 'visit_pollito';
+      }
+    }
+  }
 
   const flowDelta = node.effects.flowCapacityBonus ?? 0;
   if (flowDelta > 0) {
@@ -840,8 +1013,18 @@ export function buildNpcDialogue(
   }
 
   if (npcId === 'carlitos') {
+    const pollitoNode = getNodeById(state, POLLITO_NODE_ID);
+    const pollitoDiscovered = pollitoNode?.discovered ?? false;
     const hasRaw = state.town.rawMushrooms > 0;
     const options: NpcDialogueState['options'] = [];
+
+    if (!pollitoDiscovered) {
+      options.push({
+        id: 'discover_pollito',
+        label: 'Conseguir contacto de Pollito (Revelar Finca)',
+        action: 'discover_pollito',
+      });
+    }
     if (hasRaw) {
       options.push({
         id: 'register',
@@ -849,7 +1032,7 @@ export function buildNpcDialogue(
         action: 'register_carlitos',
       });
     }
-    options.push({ id: 'open_pc', label: 'Abrir PC (Árbol Web)', action: 'open_pc' });
+    options.push({ id: 'open_pc', label: 'Abrir PC (Árbol de Progresión)', action: 'open_pc' });
     options.push({ id: 'close', label: 'Hablar luego', action: 'close' });
 
     return {
@@ -857,9 +1040,11 @@ export function buildNpcDialogue(
       speaker: 'Carlitos',
       subtitle: 'Dev peruano · Pijama Pony',
       spriteId: 'char_carlitos',
-      text: hasRaw
-        ? '¡Habla causa! Qué buen lote trajiste. Sube esos pedidos a la tienda y repártelos por distintos buzones para no levantar sospecha.'
-        : '¡Asu mare! Con esta pijama de pony morada programo el doble de rápido. Entra a mi casa o abre la PC para mejorar la web.',
+      text: !pollitoDiscovered
+        ? '¡Habla brothers! Ya tenemos Pueblo Capicúa listo, pero nos falta un proveedor barato. Conozco una finca en el bosque oeste con hongos Caquita: la de Pollito. También hay variedades Enigma, Picantes, Brillosos y Alpinos en otros biomas.'
+        : hasRaw
+          ? '¡Habla brothers! Qué buen lote trajiste, brothers. Sube esos pedidos a la tienda y repártelos por distintos buzones de Pueblo Capicúa para no levantar sospecha.'
+          : '¡Qué pasa brothers! Ya tienes marcada la Finca de Pollito en el Mapa [Tab]. Conecta Proveedores (Caquita, Enigma, Picantes, Brillosos o Alpinos) -> Secadero -> Empaque -> Pueblo Capicúa.',
       options,
     };
   }
@@ -901,7 +1086,7 @@ export function registerOrderWithCarlitos(state: GameState): ActionValidation {
   state.town.registeredQuality = state.town.rawQuality || POLLITO_BASE_QUALITY;
   state.town.rawMushrooms = 0;
   state.town.rawQuality = 0;
-  state.statusMessage = `Carlitos subió ${state.town.registeredOrders} paquetes (${state.town.registeredQuality}%). Úsalos en algún buzón.`;
+  state.statusMessage = `¡Listo brothers! Carlitos subió ${state.town.registeredOrders} paquetes (${state.town.registeredQuality}%). Úsalos en algún buzón.`;
   return { ok: true };
 }
 
@@ -1015,8 +1200,10 @@ export function isRestaurantUnlocked(state: GameState): boolean {
 }
 
 export function resetGameState(state: GameState): void {
+  const preservedSettings = { ...state.settings };
   const fresh = createInitialGameState();
   Object.assign(state, fresh);
+  state.settings = preservedSettings;
 }
 
 export function advanceSimulation(state: GameState, dtSeconds: number): boolean {

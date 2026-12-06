@@ -1,11 +1,12 @@
 export type NodeId = string;
 export type EdgeId = string;
 
-export type TerrainType = 'road' | 'meadow' | 'forest' | 'swamp' | 'mountain';
+export type TerrainType = 'road' | 'meadow' | 'forest' | 'desert' | 'swamp' | 'mountain';
 
 export const TERRAIN_WEIGHTS: Record<TerrainType, number> = {
   road: 0.5,
   meadow: 1,
+  desert: 1.5,
   forest: 2,
   swamp: 4,
   mountain: 6,

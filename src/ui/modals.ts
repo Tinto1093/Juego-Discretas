@@ -1,7 +1,10 @@
 import { validateDag } from '../core/graph';
+import { renderCharacterPortrait } from '../render/characterPortrait';
 import type { SpriteRegistry } from '../render/spriteRegistry';
+import { computeCharacterMood } from '../simulation/characterMood';
 import { MILESTONES } from '../simulation/constants';
 import {
+  getEffectiveEdgeCapacity,
   getNodeById,
   registerOrderWithCarlitos,
   unlockWebUpgrade,
@@ -21,6 +24,28 @@ import {
 export interface ModalCallbacks {
   onStateChanged: () => void;
   onShowAltInNetwork: () => void;
+  onFitView: () => void;
+  onReset: () => void;
+}
+
+const BRANCH_ORDER: WebBranchId[] = [
+  'dark_clearnet',
+  'cripto_lavado',
+  'opsec_anon',
+  'logistica_red',
+];
+
+const STAGE_W = 228;
+const STAGE_H = 236;
+const ROOT_POS = { x: 114, y: 32 };
+const LANE_X: Record<0 | 1 | 2, number> = { 0: 40, 1: 114, 2: 188 };
+const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 32, 1: 112, 2: 192, 3: 222 };
+
+function getNodeStagePos(node: WebUpgradeNode): { x: number; y: number } {
+  if (node.colSlot === 'root') {
+    return { x: ROOT_POS.x, y: ROW_Y[node.rowSlot] };
+  }
+  return { x: LANE_X[node.colSlot], y: ROW_Y[node.rowSlot] };
 }
 
 function formatEffects(effects: WebUpgradeEffects): string[] {
@@ -61,15 +86,22 @@ export class ModalController {
 
   private readonly pcBackdrop: HTMLElement;
   private readonly pcDialog: HTMLElement;
-  private selectedWebNodeId: string = 'ux_catalog';
+  private selectedWebNodeId: string = 'app_catalog';
+  private showReviewsPanel = false;
   private lastPcSig = '';
 
   private readonly graphBackdrop: HTMLElement;
   private readonly graphDialog: HTMLElement;
   private lastGraphSig = '';
 
+  private readonly charBackdrop: HTMLElement;
+  private readonly charDialog: HTMLElement;
+  private charMenuTab: 'portrait' | 'controls' | 'options' = 'portrait';
+  private lastCharSig = '';
+
   private readonly dialogueBox: HTMLElement;
   private lastDialogueSig = '';
+  private typewriterTimer: number | null = null;
 
   private currentState: GameState | null = null;
 
@@ -77,9 +109,9 @@ export class ModalController {
     this.sprites = sprites;
     this.callbacks = callbacks;
 
-    // 1. Modal PC de Carlitos
+    // 1. Modal PC de Carlitos (Árbol de Progresión Hacker)
     this.pcBackdrop = document.createElement('div');
-    this.pcBackdrop.className = 'modal-backdrop';
+    this.pcBackdrop.className = 'modal-backdrop hacker-backdrop';
     this.pcBackdrop.addEventListener('click', (e) => {
       if (e.target === this.pcBackdrop && this.currentState) {
         this.closeCarlitosPc(this.currentState);
@@ -87,7 +119,7 @@ export class ModalController {
     });
 
     this.pcDialog = document.createElement('div');
-    this.pcDialog.className = 'pc-modal';
+    this.pcDialog.className = 'pc-modal hacker-modal';
     this.pcDialog.setAttribute('role', 'dialog');
     this.pcDialog.setAttribute('aria-modal', 'true');
     this.pcBackdrop.appendChild(this.pcDialog);
@@ -107,16 +139,32 @@ export class ModalController {
     this.graphDialog.setAttribute('aria-modal', 'true');
     this.graphBackdrop.appendChild(this.graphDialog);
 
-    // 3. Caja de diálogo con NPCs
+    // 3. Menú de Personaje [F]
+    this.charBackdrop = document.createElement('div');
+    this.charBackdrop.className = 'modal-backdrop';
+    this.charBackdrop.addEventListener('click', (e) => {
+      if (e.target === this.charBackdrop && this.currentState) {
+        this.closeCharacterMenu(this.currentState);
+      }
+    });
+
+    this.charDialog = document.createElement('div');
+    this.charDialog.className = 'char-menu-modal';
+    this.charDialog.setAttribute('role', 'dialog');
+    this.charDialog.setAttribute('aria-modal', 'true');
+    this.charBackdrop.appendChild(this.charDialog);
+
+    // 4. Caja de diálogo con NPCs / Inspecciones
     this.dialogueBox = document.createElement('div');
     this.dialogueBox.className = 'npc-dialogue';
 
-    root.append(this.pcBackdrop, this.graphBackdrop, this.dialogueBox);
+    root.append(this.pcBackdrop, this.graphBackdrop, this.charBackdrop, this.dialogueBox);
   }
 
   closeCarlitosPc(state: GameState): void {
     if (!state.carlitosPcOpen) return;
     state.carlitosPcOpen = false;
+    this.showReviewsPanel = false;
     this.update(state);
     this.callbacks.onStateChanged();
   }
@@ -124,6 +172,14 @@ export class ModalController {
   closeGraphModal(state: GameState): void {
     if (!state.graphModalOpen) return;
     state.graphModalOpen = false;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
+  closeCharacterMenu(state: GameState): void {
+    if (!state.characterMenuOpen) return;
+    state.characterMenuOpen = false;
+    this.charMenuTab = 'portrait';
     this.update(state);
     this.callbacks.onStateChanged();
   }
@@ -139,6 +195,7 @@ export class ModalController {
     this.currentState = state;
     this.updateCarlitosPc(state);
     this.updateGraphModal(state);
+    this.updateCharacterMenu(state);
     this.updateDialogue(state);
   }
 
@@ -160,6 +217,7 @@ export class ModalController {
       state.reviews.length,
       state.reviews[0]?.id ?? '',
       this.selectedWebNodeId,
+      this.showReviewsPanel,
     ].join('|');
 
     if (sig === this.lastPcSig) return;
@@ -191,18 +249,53 @@ export class ModalController {
     this.renderGraphModal(state);
   }
 
+  private updateCharacterMenu(state: GameState): void {
+    this.charBackdrop.classList.toggle('visible', state.characterMenuOpen);
+    if (!state.characterMenuOpen) {
+      this.charMenuTab = 'portrait';
+      this.lastCharSig = 'closed';
+      return;
+    }
+
+    const sig = [
+      'open',
+      this.charMenuTab,
+      state.budget,
+      state.reputation.toFixed(2),
+      state.town.suspicion,
+      state.cycleCount,
+      state.town.manualDispatches,
+      state.milestoneCompleted,
+      state.unlockedWebNodes.length,
+      state.speedMultiplier,
+      state.settings.typewriterEnabled,
+      state.altLocked,
+      state.debugMode,
+    ].join('|');
+
+    if (sig === this.lastCharSig) return;
+    this.lastCharSig = sig;
+    this.renderCharacterMenu(state);
+  }
+
   private updateDialogue(state: GameState): void {
     const dlg = state.activeDialogue;
     this.dialogueBox.classList.toggle('visible', dlg !== null);
     if (!dlg) {
+      if (this.typewriterTimer !== null) {
+        window.clearInterval(this.typewriterTimer);
+        this.typewriterTimer = null;
+      }
       this.lastDialogueSig = 'closed';
       return;
     }
 
     const sig = [
       dlg.npcId,
+      dlg.speaker,
       dlg.text,
       dlg.options.map((o) => `${o.id}:${o.label}`).join(','),
+      state.settings.typewriterEnabled,
     ].join('|');
 
     if (sig === this.lastDialogueSig) return;
@@ -214,7 +307,17 @@ export class ModalController {
     const dlg = state.activeDialogue;
     if (!dlg) return;
 
+    if (this.typewriterTimer !== null) {
+      window.clearInterval(this.typewriterTimer);
+      this.typewriterTimer = null;
+    }
+
     this.dialogueBox.innerHTML = '';
+
+    const nameTag = document.createElement('div');
+    nameTag.className = 'npc-name-tag';
+    nameTag.textContent = dlg.speaker;
+    this.dialogueBox.appendChild(nameTag);
 
     const portraitWrap = document.createElement('div');
     portraitWrap.className = 'npc-portrait-wrap';
@@ -233,31 +336,70 @@ export class ModalController {
 
     const header = document.createElement('div');
     header.className = 'npc-dialogue-header';
-    header.innerHTML = `
-      <div>
-        <strong>${dlg.speaker}</strong>
-        <span class="npc-dialogue-sub">${dlg.subtitle}</span>
-      </div>
-    `;
+    const subSpan = document.createElement('span');
+    subSpan.className = 'npc-dialogue-sub';
+    subSpan.textContent = dlg.subtitle;
+    header.appendChild(subSpan);
 
     const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
     closeBtn.className = 'btn';
     closeBtn.textContent = 'Cerrar [Esc]';
-    closeBtn.onclick = () => this.closeDialogue(state);
+    closeBtn.onclick = () => {
+      closeBtn.blur();
+      this.closeDialogue(state);
+    };
     header.appendChild(closeBtn);
 
+    const textRow = document.createElement('div');
+    textRow.className = 'npc-dialogue-text-wrap';
     const textEl = document.createElement('p');
     textEl.className = 'npc-dialogue-text';
-    textEl.textContent = dlg.text;
+    const fullText = dlg.text;
+
+    const caret = document.createElement('span');
+    caret.className = 'npc-dialogue-caret';
+    caret.textContent = '▼';
+
+    textRow.append(textEl, caret);
+
+    const finishTyping = (): void => {
+      if (this.typewriterTimer !== null) {
+        window.clearInterval(this.typewriterTimer);
+        this.typewriterTimer = null;
+      }
+      textEl.textContent = fullText;
+      caret.classList.add('ready');
+    };
+
+    if (!state.settings.typewriterEnabled) {
+      textEl.textContent = fullText;
+      caret.classList.add('ready');
+    } else {
+      let charIdx = 0;
+      textEl.textContent = '';
+      this.typewriterTimer = window.setInterval(() => {
+        charIdx += 2;
+        if (charIdx >= fullText.length) {
+          finishTyping();
+        } else {
+          textEl.textContent = fullText.slice(0, charIdx);
+        }
+      }, 18);
+    }
+
+    textRow.onclick = () => finishTyping();
 
     const actions = document.createElement('div');
     actions.className = 'npc-dialogue-actions';
     dlg.options.forEach((opt, idx) => {
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = `btn${idx === 0 && opt.action !== 'close' ? ' pc-upload-btn' : ''}`;
       const keyLabel = opt.action === 'close' ? 'Esc' : String(idx + 1);
       btn.textContent = `[${keyLabel}] ${opt.label}`;
       btn.onclick = () => {
+        btn.blur();
         applyDialogueOption(state, opt.id);
         this.update(state);
         this.callbacks.onStateChanged();
@@ -265,8 +407,268 @@ export class ModalController {
       actions.appendChild(btn);
     });
 
-    content.append(header, textEl, actions);
+    content.append(header, textRow, actions);
     this.dialogueBox.append(portraitWrap, content);
+  }
+
+  private renderCharacterMenu(state: GameState): void {
+    this.charDialog.innerHTML = '';
+
+    const grid = document.createElement('div');
+    grid.className = 'char-menu-grid';
+
+    // Columna izquierda: marco rectangular con 4 franjas trapezoidales apiladas
+    const frame = document.createElement('div');
+    frame.className = 'char-menu-frame';
+
+    const makeStrip = (
+      stripClass: string,
+      label: string,
+      isActive: boolean,
+      onClick: (btn: HTMLButtonElement) => void,
+    ): HTMLElement => {
+      const wrap = document.createElement('div');
+      wrap.className = `char-strip-wrap ${stripClass}${isActive ? ' active' : ''}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'char-strip-btn';
+      btn.textContent = label;
+      btn.onclick = () => {
+        btn.blur();
+        onClick(btn);
+      };
+      wrap.appendChild(btn);
+      return wrap;
+    };
+
+    const strip1 = makeStrip('strip-1', 'Árbol de Progresión', false, () => {
+      state.characterMenuOpen = false;
+      state.carlitosPcOpen = true;
+      this.charMenuTab = 'portrait';
+      this.update(state);
+      this.callbacks.onStateChanged();
+    });
+
+    const strip2 = makeStrip('strip-2', 'Controles', this.charMenuTab === 'controls', () => {
+      this.charMenuTab = this.charMenuTab === 'controls' ? 'portrait' : 'controls';
+      this.update(state);
+    });
+
+    const strip3 = makeStrip('strip-3', 'Opciones', this.charMenuTab === 'options', () => {
+      this.charMenuTab = this.charMenuTab === 'options' ? 'portrait' : 'options';
+      this.update(state);
+    });
+
+    // 4ta franja dividida: Panel de Grafos [G] / Cerrar [Esc]
+    const strip4Wrap = document.createElement('div');
+    strip4Wrap.className = 'char-strip-wrap strip-4';
+    const strip4Inner = document.createElement('div');
+    strip4Inner.className = 'char-strip-split';
+
+    const graphsBtn = document.createElement('button');
+    graphsBtn.type = 'button';
+    graphsBtn.className = 'char-strip-split-btn';
+    graphsBtn.textContent = 'Panel de Grafos [G]';
+    graphsBtn.onclick = () => {
+      graphsBtn.blur();
+      state.characterMenuOpen = false;
+      state.graphModalOpen = true;
+      this.charMenuTab = 'portrait';
+      this.update(state);
+      this.callbacks.onStateChanged();
+    };
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'char-strip-split-btn close-half';
+    closeBtn.textContent = 'Cerrar [Esc]';
+    closeBtn.onclick = () => {
+      closeBtn.blur();
+      this.closeCharacterMenu(state);
+    };
+
+    strip4Inner.append(graphsBtn, closeBtn);
+    strip4Wrap.appendChild(strip4Inner);
+
+    frame.append(strip1, strip2, strip3, strip4Wrap);
+
+    // Columna derecha: Retrato dinámico o panel Controles / Opciones
+    const rightCol = document.createElement('div');
+    rightCol.className = 'char-menu-right';
+
+    if (this.charMenuTab === 'portrait') {
+      const mood = computeCharacterMood(state);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 240;
+      canvas.height = 270;
+      canvas.className = 'char-portrait-canvas';
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        renderCharacterPortrait(ctx, 240, 270, mood);
+      }
+
+      const moodBadge = document.createElement('div');
+      moodBadge.className = `char-mood-badge mood-${mood.primaryMood}`;
+      moodBadge.textContent = `Estado: ${mood.headline}`;
+
+      const microStats = document.createElement('div');
+      microStats.className = 'char-micro-stats';
+      microStats.innerHTML = `
+        <span>Ciclos <strong>${state.cycleCount}</strong></span>
+        <span>Despachos <strong>${state.town.manualDispatches}</strong></span>
+        <span>Web <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong></span>
+      `;
+
+      rightCol.append(canvas, moodBadge, microStats);
+    } else if (this.charMenuTab === 'controls') {
+      const panelHead = document.createElement('div');
+      panelHead.className = 'char-panel-head';
+      panelHead.innerHTML = '<h3>Controles</h3>';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'btn char-back-btn';
+      backBtn.textContent = '← Ver Retrato';
+      backBtn.onclick = () => {
+        backBtn.blur();
+        this.charMenuTab = 'portrait';
+        this.update(state);
+      };
+      panelHead.appendChild(backBtn);
+
+      const list = document.createElement('div');
+      list.className = 'char-controls-list';
+      const bindings: Array<[string, string]> = [
+        ['WASD / Flechas', 'Mover personaje'],
+        ['E', 'Interactuar / Inspeccionar / Entrar'],
+        ['M / Tab', 'Abrir o cerrar Mapa de Red'],
+        ['F', 'Menú de personaje'],
+        ['G', 'Panel de Grafos'],
+        ['P', 'Pausar / Reanudar'],
+        ['Alt', 'Mostrar capa de Grafos'],
+        ['1–5 / 0', 'Herramientas en Red'],
+        ['Esc', 'Cerrar menú / Salir de interior'],
+      ];
+      for (const [key, desc] of bindings) {
+        const row = document.createElement('div');
+        row.className = 'char-control-row';
+        row.innerHTML = `<span class="char-key-chip">${key}</span><span>${desc}</span>`;
+        list.appendChild(row);
+      }
+
+      rightCol.append(panelHead, list);
+    } else {
+      const panelHead = document.createElement('div');
+      panelHead.className = 'char-panel-head';
+      panelHead.innerHTML = '<h3>Opciones</h3>';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'btn char-back-btn';
+      backBtn.textContent = '← Ver Retrato';
+      backBtn.onclick = () => {
+        backBtn.blur();
+        this.charMenuTab = 'portrait';
+        this.update(state);
+      };
+      panelHead.appendChild(backBtn);
+
+      const optsList = document.createElement('div');
+      optsList.className = 'char-options-list';
+
+      const makeToggleRow = (
+        label: string,
+        btnText: string,
+        isOn: boolean,
+        onToggle: () => void,
+      ): HTMLElement => {
+        const row = document.createElement('div');
+        row.className = 'char-option-row';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `btn char-opt-btn${isOn ? ' active' : ''}`;
+        btn.textContent = btnText;
+        btn.onclick = () => {
+          btn.blur();
+          onToggle();
+        };
+        row.append(lbl, btn);
+        return row;
+      };
+
+      optsList.append(
+        makeToggleRow(
+          'Velocidad',
+          state.speedMultiplier === 2 ? '2x Rápida' : '1x Normal',
+          state.speedMultiplier === 2,
+          () => {
+            state.speedMultiplier = state.speedMultiplier === 1 ? 2 : 1;
+            this.update(state);
+            this.callbacks.onStateChanged();
+          },
+        ),
+        makeToggleRow(
+          'Typewriter',
+          state.settings.typewriterEnabled ? 'Activado' : 'Instantáneo',
+          state.settings.typewriterEnabled,
+          () => {
+            state.settings.typewriterEnabled = !state.settings.typewriterEnabled;
+            this.update(state);
+            this.callbacks.onStateChanged();
+          },
+        ),
+        makeToggleRow(
+          'Capa de Grafos (Alt)',
+          state.altLocked ? 'Fija' : 'Al mantener',
+          state.altLocked,
+          () => {
+            state.altLocked = !state.altLocked;
+            this.update(state);
+            this.callbacks.onStateChanged();
+          },
+        ),
+        makeToggleRow(
+          'Modo Debug (F9)',
+          state.debugMode ? 'Activado' : 'Desactivado',
+          state.debugMode,
+          () => {
+            state.debugMode = !state.debugMode;
+            this.update(state);
+            this.callbacks.onStateChanged();
+          },
+        ),
+      );
+
+      const actionRow = document.createElement('div');
+      actionRow.className = 'char-option-actions';
+
+      const fitBtn = document.createElement('button');
+      fitBtn.type = 'button';
+      fitBtn.className = 'btn';
+      fitBtn.textContent = 'Centrar Cámara';
+      fitBtn.onclick = () => {
+        fitBtn.blur();
+        this.callbacks.onFitView();
+      };
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'btn char-reset-btn';
+      resetBtn.textContent = 'Reiniciar Partida';
+      resetBtn.onclick = () => {
+        resetBtn.blur();
+        state.characterMenuOpen = false;
+        this.charMenuTab = 'portrait';
+        this.callbacks.onReset();
+      };
+
+      actionRow.append(fitBtn, resetBtn);
+      rightCol.append(panelHead, optsList, actionRow);
+    }
+
+    grid.append(frame, rightCol);
+    this.charDialog.appendChild(grid);
   }
 
   private renderGraphModal(state: GameState): void {
@@ -289,14 +691,22 @@ export class ModalController {
     headerActions.className = 'hud-controls';
 
     const showAltBtn = document.createElement('button');
+    showAltBtn.type = 'button';
     showAltBtn.className = 'btn alt-active';
     showAltBtn.textContent = 'Ver capa Alt en Red';
-    showAltBtn.onclick = () => this.callbacks.onShowAltInNetwork();
+    showAltBtn.onclick = () => {
+      showAltBtn.blur();
+      this.callbacks.onShowAltInNetwork();
+    };
 
     const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
     closeBtn.className = 'btn';
     closeBtn.textContent = 'Cerrar [Esc]';
-    closeBtn.onclick = () => this.closeGraphModal(state);
+    closeBtn.onclick = () => {
+      closeBtn.blur();
+      this.closeGraphModal(state);
+    };
 
     headerActions.append(showAltBtn, closeBtn);
     header.appendChild(headerActions);
@@ -305,7 +715,6 @@ export class ModalController {
     const body = document.createElement('div');
     body.className = 'graph-modal-body';
 
-    // Tarjetas de resumen matemático con barras simples
     const flowPct = effectiveDemand > 0 ? Math.min(100, Math.round((analysis.maxFlow / effectiveDemand) * 100)) : 0;
     const mstPct = analysis.infraEfficiencyPct ?? 0;
 
@@ -355,7 +764,6 @@ export class ModalController {
     `;
     body.appendChild(cards);
 
-    // Tabla de aristas del grafo
     const tableTitle = document.createElement('div');
     tableTitle.className = 'pc-section-title';
     tableTitle.style.marginTop = '14px';
@@ -365,7 +773,7 @@ export class ModalController {
     if (state.edges.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'pc-reviews-empty';
-      empty.textContent = 'No hay aristas trazadas todavía. Cambia a la vista Red [Tab] para construir nodos y rutas.';
+      empty.textContent = 'No hay aristas trazadas todavía. Cambia a la vista Red [M] para construir nodos y rutas.';
       body.appendChild(empty);
     } else {
       const table = document.createElement('table');
@@ -400,7 +808,7 @@ export class ModalController {
         tr.innerHTML = `
           <td><strong>${fromLabel} → ${toLabel}</strong></td>
           <td>${edge.weight.toFixed(1)}</td>
-          <td>${flow} / ${edge.capacity}</td>
+          <td>${flow} / ${getEffectiveEdgeCapacity(state, edge)}</td>
           <td>${badges.join(' ')}</td>
         `;
         tbody.appendChild(tr);
@@ -423,329 +831,286 @@ export class ModalController {
       this.selectedWebNodeId = firstAvail?.id ?? WEB_DAG_NODES[0].id;
     }
 
+    // 1. Top Terminal Header
     const header = document.createElement('div');
-    header.className = 'pc-modal-header';
+    header.className = 'hacker-header';
 
     const titleWrap = document.createElement('div');
-    titleWrap.className = 'pc-modal-title-wrap';
+    titleWrap.className = 'hacker-title-wrap';
     titleWrap.innerHTML = `
-      <div class="pc-avatar">C</div>
-      <div>
-        <h2>PC de Carlitos · Árbol Web</h2>
-        <p class="pc-subtitle">
-          Dinero: <strong>$${state.budget}</strong> ·
-          Reputación: <strong>${state.reputation.toFixed(1)}★</strong> ·
-          Web: <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong> ·
-          Bonos: +$${effects.priceBonus.toFixed(1)}, -${Math.round(effects.shippingDiscountPct * 100)}% envío, +${effects.qualityRetentionBonus}% cal
-        </p>
-      </div>
+      <span class="hacker-prompt">&gt;_ CARLITOS_OS // MYSHROOMS.DAG</span>
+      <span class="hacker-stats-line">
+        DINERO: <strong>$${state.budget}</strong> ·
+        REP: <strong>${state.reputation.toFixed(1)}★</strong> ·
+        NODOS: <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong> ·
+        BONOS: +$${effects.priceBonus.toFixed(1)} | -${Math.round(effects.shippingDiscountPct * 100)}% envío | +${effects.qualityRetentionBonus}% cal
+      </span>
     `;
 
     const closeBtn = document.createElement('button');
-    closeBtn.className = 'btn';
+    closeBtn.type = 'button';
+    closeBtn.className = 'hacker-btn';
     closeBtn.textContent = 'Cerrar [Esc]';
-    closeBtn.onclick = () => this.closeCarlitosPc(state);
+    closeBtn.onclick = () => {
+      closeBtn.blur();
+      this.closeCarlitosPc(state);
+    };
 
     header.append(titleWrap, closeBtn);
     this.pcDialog.appendChild(header);
 
-    const orderBar = document.createElement('div');
-    orderBar.className = 'pc-order-bar';
+    // 2. Carlitos "brothers" Upload Bar (siempre visible si hay hongos, o línea compacta)
+    if (state.town.rawMushrooms > 0 || state.town.registeredOrders > 0) {
+      const orderBar = document.createElement('div');
+      orderBar.className = 'hacker-order-bar';
 
-    const orderInfo = document.createElement('div');
-    orderInfo.className = 'pc-order-info';
-    if (state.town.rawMushrooms > 0) {
-      orderInfo.innerHTML = `<strong>Lote pendiente:</strong> ${state.town.rawMushrooms} hongos de Pollito (${state.town.rawQuality}% calidad).`;
-    } else if (state.town.registeredOrders > 0) {
-      orderInfo.innerHTML = `<strong>Paquetes listos:</strong> ${state.town.registeredOrders} uds esperando envío en los buzones.`;
-    } else {
-      orderInfo.innerHTML = `<strong>Tienda al día:</strong> Haz clic en un nodo del árbol para ver su detalle o doble clic para desbloquear.`;
-    }
+      const orderInfo = document.createElement('div');
+      orderInfo.className = 'hacker-order-info';
+      if (state.town.rawMushrooms > 0) {
+        orderInfo.innerHTML = `<strong>¡Habla brothers! Lote pendiente:</strong> ${state.town.rawMushrooms} hongos (${state.town.rawQuality}% cal.) listos para subir a la red.`;
+      } else {
+        orderInfo.innerHTML = `<strong>¡Todo subido, brothers!</strong> ${state.town.registeredOrders} paquetes esperando despacho en los buzones.`;
+      }
+      orderBar.appendChild(orderInfo);
 
-    orderBar.appendChild(orderInfo);
-
-    if (state.town.rawMushrooms > 0) {
-      const uploadBtn = document.createElement('button');
-      uploadBtn.className = 'btn pc-upload-btn';
-      uploadBtn.textContent = `Subir ${state.town.rawMushrooms} hongos`;
-      uploadBtn.onclick = () => {
-        registerOrderWithCarlitos(state);
-        this.update(state);
-        this.callbacks.onStateChanged();
-      };
-      orderBar.appendChild(uploadBtn);
-    }
-
-    this.pcDialog.appendChild(orderBar);
-
-    const body = document.createElement('div');
-    body.className = 'pc-modal-body pc-tree-layout';
-
-    // Columna izquierda: Tablero del Árbol de Progresión
-    const treeWrap = document.createElement('div');
-    treeWrap.className = 'pc-tree-wrap';
-
-    const legendRow = document.createElement('div');
-    legendRow.className = 'pc-tree-legend';
-    legendRow.innerHTML = `
-      <span><i style="background:${WEB_BRANCH_META.web_clearnet.accentColor}"></i>Dark Web → Clearnet</span>
-      <span><i style="background:${WEB_BRANCH_META.fin_lavado.accentColor}"></i>Cripto y Lavado</span>
-      <span><i style="background:${WEB_BRANCH_META.opsec_cripto.accentColor}"></i>OpSec</span>
-      <span><i style="background:${WEB_BRANCH_META.logistica_grafos.accentColor}"></i>Logística</span>
-      <span><i style="background:#10B981"></i>Activa</span>
-    `;
-    treeWrap.appendChild(legendRow);
-
-    const board = document.createElement('div');
-    board.className = 'pc-tree-board';
-
-    const TREE_W = 920;
-    const TREE_H = 650;
-    const NODE_H = 52;
-
-    const positions: Record<string, { x: number; y: number }> = {
-      __web_root__: { x: 460, y: 44 },
-      ux_catalog: { x: 120, y: 148 },
-      ml_wallets: { x: 345, y: 148 },
-      op_alias: { x: 575, y: 148 },
-      log_routing: { x: 800, y: 148 },
-      ux_reviews: { x: 95, y: 266 },
-      ml_mixer: { x: 275, y: 266 },
-      op_pgp: { x: 460, y: 266 },
-      log_coldchain: { x: 645, y: 266 },
-      log_packaging: { x: 825, y: 266 },
-      cw_mirrors: { x: 120, y: 384 },
-      ml_microfachadas: { x: 345, y: 384 },
-      op_escrow: { x: 575, y: 384 },
-      log_automesh: { x: 800, y: 384 },
-      cw_clearnet: { x: 120, y: 502 },
-      ml_offshore: { x: 345, y: 502 },
-      op_tor_nodes: { x: 575, y: 502 },
-      log_drones: { x: 800, y: 502 },
-      cw_brand: { x: 240, y: 608 },
-      ml_restaurant: { x: 560, y: 608 },
-    };
-
-    const svg = this.buildTreeSvg(TREE_W, TREE_H, NODE_H, positions, unlockedSet);
-    board.appendChild(svg);
-
-    // Nodo raíz fijo: MyShrooms .onion v0.1
-    const rootNode = document.createElement('div');
-    rootNode.className = 'pc-tree-node root unlocked';
-    rootNode.style.left = `${positions.__web_root__.x}px`;
-    rootNode.style.top = `${positions.__web_root__.y}px`;
-    rootNode.innerHTML = `
-      <div class="pc-tree-node-stripe" style="background:#222428"></div>
-      <div class="pc-tree-node-title">MyShrooms .onion</div>
-      <div class="pc-tree-node-status">Dark Web v0.1</div>
-    `;
-    board.appendChild(rootNode);
-
-    // 19 Nodos del árbol de progresión
-    for (const node of WEB_DAG_NODES) {
-      const pos = positions[node.id];
-      if (!pos) continue;
-      const meta = WEB_BRANCH_META[node.branch];
-      const isUnlocked = unlockedSet.has(node.id);
-      const prereqsMet = node.prerequisites.every((p) => unlockedSet.has(p));
-      const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
-      const isSelected = this.selectedWebNodeId === node.id;
-
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = [
-        'pc-tree-node',
-        isUnlocked ? 'unlocked' : check.ok ? 'available' : prereqsMet ? 'affordable-locked' : 'locked',
-        isSelected ? 'selected' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      el.style.left = `${pos.x}px`;
-      el.style.top = `${pos.y}px`;
-      el.style.setProperty('--branch-accent', meta.accentColor);
-
-      const statusText = isUnlocked
-        ? '✓ Activa'
-        : prereqsMet
-          ? `$${node.cost}`
-          : `🔒 $${node.cost}`;
-
-      el.innerHTML = `
-        <div class="pc-tree-node-stripe" style="background:${isUnlocked ? '#10B981' : meta.accentColor}"></div>
-        <div class="pc-tree-node-title">${node.label}</div>
-        <div class="pc-tree-node-status">${statusText}</div>
-      `;
-
-      el.onclick = () => {
-        this.selectedWebNodeId = node.id;
-        this.update(state);
-      };
-
-      el.ondblclick = () => {
-        if (!isUnlocked && check.ok) {
-          unlockWebUpgrade(state, node.id);
+      if (state.town.rawMushrooms > 0) {
+        const uploadBtn = document.createElement('button');
+        uploadBtn.type = 'button';
+        uploadBtn.className = 'hacker-btn hacker-btn-neon';
+        uploadBtn.textContent = `Subir ${state.town.rawMushrooms} hongos`;
+        uploadBtn.onclick = () => {
+          uploadBtn.blur();
+          registerOrderWithCarlitos(state);
           this.update(state);
           this.callbacks.onStateChanged();
-        }
-      };
-
-      board.appendChild(el);
-    }
-
-    treeWrap.appendChild(board);
-
-    // Columna derecha: Inspector del nodo seleccionado + Reseñas
-    const sidebar = document.createElement('div');
-    sidebar.className = 'pc-tree-sidebar';
-
-    const selectedNode = WEB_DAG_NODES.find((n) => n.id === this.selectedWebNodeId) ?? WEB_DAG_NODES[0];
-    sidebar.appendChild(this.createNodeInspector(state, selectedNode, unlockedSet));
-
-    const reviewsSection = document.createElement('div');
-    reviewsSection.className = 'pc-reviews-section';
-    const revTitle = document.createElement('div');
-    revTitle.className = 'pc-section-title';
-    revTitle.textContent = `Reseñas (${state.reviews.length})`;
-    reviewsSection.appendChild(revTitle);
-
-    const revList = document.createElement('div');
-    revList.className = 'pc-reviews-list';
-
-    if (state.reviews.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'pc-reviews-empty';
-      empty.textContent = 'Sin reseñas todavía.';
-      revList.appendChild(empty);
-    } else {
-      for (const review of state.reviews) {
-        revList.appendChild(this.createReviewCard(review));
+        };
+        orderBar.appendChild(uploadBtn);
       }
+
+      this.pcDialog.appendChild(orderBar);
     }
 
-    reviewsSection.appendChild(revList);
-    sidebar.appendChild(reviewsSection);
+    // 3. Grid de 4 Columnas Verticales (estética hacker)
+    const columnsGrid = document.createElement('div');
+    columnsGrid.className = 'hacker-columns-grid';
 
-    body.append(treeWrap, sidebar);
-    this.pcDialog.appendChild(body);
+    for (const branchId of BRANCH_ORDER) {
+      const meta = WEB_BRANCH_META[branchId];
+      const branchNodes = WEB_DAG_NODES.filter((n) => n.branch === branchId);
+      const colCard = document.createElement('div');
+      colCard.className = 'hacker-col';
+      colCard.style.setProperty('--branch-accent', meta.accentColor);
+
+      const colHeader = document.createElement('div');
+      colHeader.className = 'hacker-col-header';
+      colHeader.textContent = meta.name;
+      colCard.appendChild(colHeader);
+
+      const treeStage = document.createElement('div');
+      treeStage.className = 'hacker-col-tree';
+
+      const svg = this.buildColumnTreeSvg(branchId, branchNodes, unlockedSet, meta.accentColor);
+      treeStage.appendChild(svg);
+
+      for (const node of branchNodes) {
+        const pos = getNodeStagePos(node);
+        const isRoot = node.colSlot === 'root';
+        const isUnlocked = unlockedSet.has(node.id);
+        const prereqsMet = node.prerequisites.every((p) => unlockedSet.has(p));
+        const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
+        const isSelected = this.selectedWebNodeId === node.id;
+        const hasCrossPrereq = node.prerequisites.some((pid) => {
+          const pNode = WEB_DAG_NODES.find((n) => n.id === pid);
+          return pNode !== undefined && pNode.branch !== node.branch;
+        });
+
+        const nodeBtn = document.createElement('button');
+        nodeBtn.type = 'button';
+        nodeBtn.className = [
+          'hacker-node',
+          isRoot ? 'root' : 'sub',
+          isUnlocked ? 'unlocked' : check.ok ? 'available' : prereqsMet ? 'affordable-locked' : 'locked',
+          isSelected ? 'selected' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        nodeBtn.style.left = `${pos.x}px`;
+        nodeBtn.style.top = `${pos.y}px`;
+        nodeBtn.title = `${node.label} (${isUnlocked ? 'Activa' : `$${node.cost}`})`;
+
+        const statusBadge = isUnlocked ? '✓' : prereqsMet ? `$${node.cost}` : '🔒';
+        nodeBtn.innerHTML = `
+          <span class="hacker-node-code">${node.iconCode}</span>
+          <span class="hacker-node-status">${statusBadge}</span>
+          ${hasCrossPrereq ? '<span class="hacker-cross-badge" title="Requiere mejora de otra columna">↗</span>' : ''}
+        `;
+
+        nodeBtn.onclick = () => {
+          nodeBtn.blur();
+          this.selectedWebNodeId = node.id;
+          this.update(state);
+        };
+
+        nodeBtn.ondblclick = () => {
+          if (!isUnlocked && check.ok) {
+            unlockWebUpgrade(state, node.id);
+            this.update(state);
+            this.callbacks.onStateChanged();
+          }
+        };
+
+        treeStage.appendChild(nodeBtn);
+      }
+
+      colCard.appendChild(treeStage);
+
+      // Barra de porcentaje al pie de cada columna
+      const unlockedInBranch = branchNodes.filter((n) => unlockedSet.has(n.id)).length;
+      const pct = branchNodes.length > 0 ? Math.round((unlockedInBranch / branchNodes.length) * 100) : 0;
+
+      const progWrap = document.createElement('div');
+      progWrap.className = 'hacker-col-progress';
+      progWrap.innerHTML = `
+        <div class="hacker-prog-track">
+          <div class="hacker-prog-fill" style="width:${pct}%"></div>
+          <span class="hacker-prog-label">${pct}%</span>
+        </div>
+      `;
+      colCard.appendChild(progWrap);
+
+      columnsGrid.appendChild(colCard);
+    }
+
+    this.pcDialog.appendChild(columnsGrid);
+
+    // Drawer compacto de Reseñas (solo si se activa el botón [Reseñas (N)])
+    if (this.showReviewsPanel) {
+      const reviewsDrawer = document.createElement('div');
+      reviewsDrawer.className = 'hacker-reviews-drawer';
+      const revHead = document.createElement('div');
+      revHead.className = 'hacker-reviews-head';
+      revHead.innerHTML = `<span>&gt; LOG DE RESEÑAS (${state.reviews.length})</span>`;
+      const closeRevBtn = document.createElement('button');
+      closeRevBtn.type = 'button';
+      closeRevBtn.className = 'hacker-btn';
+      closeRevBtn.textContent = 'Ocultar';
+      closeRevBtn.onclick = () => {
+        closeRevBtn.blur();
+        this.showReviewsPanel = false;
+        this.update(state);
+      };
+      revHead.appendChild(closeRevBtn);
+      reviewsDrawer.appendChild(revHead);
+
+      const revList = document.createElement('div');
+      revList.className = 'hacker-reviews-list';
+      if (state.reviews.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'hacker-reviews-empty';
+        empty.textContent = 'Sin reseñas registradas todavía.';
+        revList.appendChild(empty);
+      } else {
+        for (const review of state.reviews) {
+          revList.appendChild(this.createReviewCard(review));
+        }
+      }
+      reviewsDrawer.appendChild(revList);
+      this.pcDialog.appendChild(reviewsDrawer);
+    }
+
+    // 4. Barra / Terminal Inferior Compacta
+    const selectedNode = WEB_DAG_NODES.find((n) => n.id === this.selectedWebNodeId) ?? WEB_DAG_NODES[0];
+    this.pcDialog.appendChild(this.createHackerTerminalBar(state, selectedNode, unlockedSet));
   }
 
-  private buildTreeSvg(
-    width: number,
-    height: number,
-    nodeHeight: number,
-    positions: Record<string, { x: number; y: number }>,
+  private buildColumnTreeSvg(
+    branchId: WebBranchId,
+    branchNodes: WebUpgradeNode[],
     unlockedSet: ReadonlySet<string>,
+    accentColor: string,
   ): SVGSVGElement {
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('class', 'pc-tree-svg');
-    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    svg.setAttribute('width', String(width));
-    svg.setAttribute('height', String(height));
+    svg.setAttribute('class', 'hacker-tree-svg');
+    svg.setAttribute('viewBox', `0 0 ${STAGE_W} ${STAGE_H}`);
+    svg.setAttribute('width', String(STAGE_W));
+    svg.setAttribute('height', String(STAGE_H));
 
-    const defs = document.createElementNS(NS, 'defs');
-    const markerPalette: Array<{ id: string; color: string }> = [
-      { id: 'arrow-unlocked', color: '#10B981' },
-      { id: 'arrow-locked', color: '#94A3B8' },
-      { id: 'arrow-web_clearnet', color: WEB_BRANCH_META.web_clearnet.accentColor },
-      { id: 'arrow-fin_lavado', color: WEB_BRANCH_META.fin_lavado.accentColor },
-      { id: 'arrow-opsec_cripto', color: WEB_BRANCH_META.opsec_cripto.accentColor },
-      { id: 'arrow-logistica_grafos', color: WEB_BRANCH_META.logistica_grafos.accentColor },
-    ];
+    const branchMap = new Map(branchNodes.map((n) => [n.id, n]));
 
-    for (const m of markerPalette) {
-      const marker = document.createElementNS(NS, 'marker');
-      marker.setAttribute('id', m.id);
-      marker.setAttribute('viewBox', '0 0 10 10');
-      marker.setAttribute('refX', '8');
-      marker.setAttribute('refY', '5');
-      marker.setAttribute('markerWidth', '6');
-      marker.setAttribute('markerHeight', '6');
-      marker.setAttribute('orient', 'auto');
-      const arrowPath = document.createElementNS(NS, 'path');
-      arrowPath.setAttribute('d', 'M 0 1.5 L 8 5 L 0 8.5 z');
-      arrowPath.setAttribute('fill', m.color);
-      marker.appendChild(arrowPath);
-      defs.appendChild(marker);
-    }
-    svg.appendChild(defs);
-
-    const halfH = nodeHeight / 2;
-
-    const addConnector = (
-      fromId: string,
-      toId: string,
-      branch: WebBranchId,
+    const drawLine = (
+      fromPos: { x: number; y: number },
+      toPos: { x: number; y: number },
       fromActive: boolean,
       toActive: boolean,
-      elbowOffset = 0,
+      dashed = false,
+      label?: string,
     ): void => {
-      const p1 = positions[fromId];
-      const p2 = positions[toId];
-      if (!p1 || !p2) return;
-
-      const x1 = p1.x;
-      const y1 = p1.y + halfH;
-      const x2 = p2.x;
-      const y2 = p2.y - halfH - 2;
-      const midY = Math.round((y1 + y2) * 0.5) + elbowOffset;
-
-      const isSelectedLink =
-        this.selectedWebNodeId === fromId || this.selectedWebNodeId === toId;
-      const bothActive = fromActive && toActive;
-      const color = bothActive
-        ? '#10B981'
-        : fromActive
-          ? WEB_BRANCH_META[branch].accentColor
-          : '#94A3B8';
-      const markerId = bothActive
-        ? 'arrow-unlocked'
-        : fromActive
-          ? `arrow-${branch}`
-          : 'arrow-locked';
-
-      const path = document.createElementNS(NS, 'path');
-      path.setAttribute('d', `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`);
-      path.setAttribute('fill', 'none');
-      path.setAttribute('stroke', color);
-      path.setAttribute(
-        'stroke-width',
-        isSelectedLink ? '3.5' : bothActive ? '2.8' : fromActive ? '2.4' : '1.7',
-      );
-      if (!fromActive) {
-        path.setAttribute('stroke-dasharray', '5 4');
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('x1', String(fromPos.x));
+      line.setAttribute('y1', String(fromPos.y));
+      line.setAttribute('x2', String(toPos.x));
+      line.setAttribute('y2', String(toPos.y));
+      const color =
+        fromActive && toActive
+          ? '#00FF66'
+          : fromActive
+            ? accentColor
+            : '#1E293B';
+      line.setAttribute('stroke', color);
+      line.setAttribute('stroke-width', fromActive && toActive ? '2.5' : '1.8');
+      if (dashed) {
+        line.setAttribute('stroke-dasharray', '4 3');
       }
-      path.setAttribute('marker-end', `url(#${markerId})`);
-      svg.appendChild(path);
+      svg.appendChild(line);
+
+      if (label) {
+        const text = document.createElementNS(NS, 'text');
+        text.setAttribute('x', String(Math.round((fromPos.x + toPos.x) * 0.5) + 4));
+        text.setAttribute('y', String(Math.round((fromPos.y + toPos.y) * 0.5)));
+        text.setAttribute('fill', '#94A3B8');
+        text.setAttribute('font-size', '9');
+        text.setAttribute('font-family', 'monospace');
+        text.textContent = label;
+        svg.appendChild(text);
+      }
     };
 
-    // Conexiones desde la raíz MyShrooms .onion hacia los 4 nodos Nivel 1
-    for (const rootChildId of ['ux_catalog', 'ml_wallets', 'op_alias', 'log_routing'] as const) {
-      const node = WEB_DAG_NODES.find((n) => n.id === rootChildId);
-      if (node) {
-        addConnector('__web_root__', node.id, node.branch, true, unlockedSet.has(node.id));
+    // Líneas intra-columna (rectas entre padre e hijo)
+    for (const node of branchNodes) {
+      const toPos = getNodeStagePos(node);
+      for (const prereqId of node.prerequisites) {
+        const prereqNode = branchMap.get(prereqId);
+        if (!prereqNode) continue; // Cross-column se muestra en badge + terminal inferior
+        drawLine(
+          getNodeStagePos(prereqNode),
+          toPos,
+          unlockedSet.has(prereqNode.id),
+          unlockedSet.has(node.id),
+        );
       }
     }
 
-    // Conexiones entre mejoras del DAG
-    for (const node of WEB_DAG_NODES) {
-      node.prerequisites.forEach((prereqId, idx) => {
-        const offset = node.prerequisites.length > 1 ? (idx === 0 ? -7 : 7) : 0;
-        addConnector(
-          prereqId,
-          node.id,
-          node.branch,
-          unlockedSet.has(prereqId),
-          unlockedSet.has(node.id),
-          offset,
+    // Conector visual punteado [NPC] en Logística / Red: log_ruteo -> prov_pollito
+    if (branchId === 'logistica_red') {
+      const rootNode = branchMap.get('log_ruteo');
+      const pollitoNode = branchMap.get('prov_pollito');
+      if (rootNode && pollitoNode) {
+        drawLine(
+          getNodeStagePos(rootNode),
+          getNodeStagePos(pollitoNode),
+          true,
+          unlockedSet.has(pollitoNode.id),
+          true,
+          '[NPC]',
         );
-      });
+      }
     }
 
     return svg;
   }
 
-  private createNodeInspector(
+  private createHackerTerminalBar(
     state: GameState,
     node: WebUpgradeNode,
     unlockedSet: ReadonlySet<string>,
@@ -754,37 +1119,44 @@ export class ModalController {
     const isUnlocked = unlockedSet.has(node.id);
     const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
 
-    const card = document.createElement('div');
-    card.className = `pc-inspector-card${isUnlocked ? ' unlocked' : ''}`;
-    card.style.borderTopColor = meta.accentColor;
+    const bar = document.createElement('div');
+    bar.className = 'hacker-terminal-bar';
 
-    const head = document.createElement('div');
-    head.className = 'pc-dag-card-top';
-    head.innerHTML = `
-      <div>
-        <div class="pc-inspector-branch" style="color:${meta.accentColor}">${meta.name} · Nivel ${node.tier}</div>
-        <div class="pc-dag-name" style="font-size:13.5px">${node.label}</div>
-      </div>
-      <span class="pc-dag-cost">${isUnlocked ? '✓ Activa' : `$${node.cost}`}</span>
+    const info = document.createElement('div');
+    info.className = 'hacker-terminal-info';
+
+    const headRow = document.createElement('div');
+    headRow.className = 'hacker-terminal-head';
+    headRow.innerHTML = `
+      <span class="hacker-term-code" style="color:${meta.accentColor}">[${node.iconCode}]</span>
+      <strong class="hacker-term-name">${node.label}</strong>
+      <span class="hacker-term-branch" style="color:${meta.accentColor}">${meta.name} · T${node.tier}</span>
+      <span class="hacker-term-cost ${isUnlocked ? 'ok' : ''}">${isUnlocked ? '✓ ACTIVO' : `$${node.cost}`}</span>
     `;
 
-    const desc = document.createElement('div');
-    desc.className = 'pc-dag-desc';
-    desc.textContent = node.description;
+    const descEl = document.createElement('div');
+    descEl.className = 'hacker-term-desc';
+    descEl.textContent = node.description;
 
-    const effectsRow = document.createElement('div');
-    effectsRow.className = 'pc-dag-effects';
+    const metaRow = document.createElement('div');
+    metaRow.className = 'hacker-term-meta';
+
+    const effectsWrap = document.createElement('div');
+    effectsWrap.className = 'hacker-term-effects';
     for (const tag of formatEffects(node.effects)) {
       const pill = document.createElement('span');
-      pill.className = 'pc-effect-pill';
+      pill.className = 'hacker-effect-pill';
       pill.textContent = tag;
-      effectsRow.appendChild(pill);
+      effectsWrap.appendChild(pill);
     }
 
-    const prereqsEl = document.createElement('div');
-    prereqsEl.className = 'pc-prereq-text';
+    const prereqEl = document.createElement('div');
+    prereqEl.className = 'hacker-term-prereqs';
     if (node.prerequisites.length === 0) {
-      prereqsEl.textContent = 'Prerrequisito: MyShrooms .onion (✓)';
+      prereqEl.textContent =
+        node.id === 'prov_pollito'
+          ? 'Requiere: ✓ Descubrimiento NPC (Carlitos)'
+          : 'Requiere: ✓ Nodo raíz de columna';
     } else {
       const reqList = node.prerequisites
         .map((pid) => {
@@ -793,43 +1165,60 @@ export class ModalController {
           return `${done ? '✓' : '🔒'} ${pNode?.label ?? pid}`;
         })
         .join(' · ');
-      prereqsEl.textContent = `Requiere: ${reqList}`;
+      prereqEl.textContent = `Requiere: ${reqList}`;
     }
 
-    card.append(head, desc, effectsRow, prereqsEl);
+    metaRow.append(effectsWrap, prereqEl);
+    info.append(headRow, descEl, metaRow);
 
-    if (!isUnlocked) {
-      const btn = document.createElement('button');
-      btn.className = 'btn pc-unlock-btn';
-      btn.style.width = '100%';
-      btn.style.marginTop = '4px';
-      btn.disabled = !check.ok;
-      btn.textContent = check.ok
-        ? `Desbloquear ($${node.cost})`
+    const actions = document.createElement('div');
+    actions.className = 'hacker-terminal-actions';
+
+    const unlockBtn = document.createElement('button');
+    unlockBtn.type = 'button';
+    unlockBtn.className = `hacker-btn ${!isUnlocked && check.ok ? 'hacker-btn-neon' : ''}`;
+    unlockBtn.disabled = isUnlocked || !check.ok;
+    unlockBtn.textContent = isUnlocked
+      ? '✓ DESBLOQUEADO'
+      : check.ok
+        ? `[DESBLOQUEAR $${node.cost}]`
         : check.missingPrerequisites.length > 0
-          ? 'Bloqueada (faltan requisitos)'
-          : `Dinero insuficiente ($${node.cost})`;
-      btn.onclick = () => {
+          ? 'BLOQUEADO (REQ.)'
+          : `FALTAN $${node.cost - state.budget}`;
+    unlockBtn.onclick = () => {
+      unlockBtn.blur();
+      if (!isUnlocked && check.ok) {
         unlockWebUpgrade(state, node.id);
         this.update(state);
         this.callbacks.onStateChanged();
-      };
-      card.appendChild(btn);
-    }
+      }
+    };
 
-    return card;
+    const reviewsBtn = document.createElement('button');
+    reviewsBtn.type = 'button';
+    reviewsBtn.className = `hacker-btn${this.showReviewsPanel ? ' active' : ''}`;
+    reviewsBtn.textContent = `[Reseñas (${state.reviews.length})]`;
+    reviewsBtn.onclick = () => {
+      reviewsBtn.blur();
+      this.showReviewsPanel = !this.showReviewsPanel;
+      this.update(state);
+    };
+
+    actions.append(unlockBtn, reviewsBtn);
+    bar.append(info, actions);
+    return bar;
   }
 
   private createReviewCard(review: CustomerReview): HTMLElement {
     const item = document.createElement('div');
-    item.className = `pc-review-card${review.isComplaint ? ' complaint' : ''}`;
+    item.className = `hacker-review-card${review.isComplaint ? ' complaint' : ''}`;
     item.innerHTML = `
       <div class="pc-review-top">
         <span class="pc-review-author">${review.author}</span>
         <span class="pc-review-stars">${renderStars(review.stars)}</span>
       </div>
-      <div class="pc-review-meta">${review.sourceLabel} · ${review.quality}%${review.isComplaint ? ' · Queja' : ''}</div>
-      <div class="pc-review-comment">“${review.comment}”</div>
+      <div class="hacker-review-meta">${review.sourceLabel} · ${review.quality}%${review.isComplaint ? ' · Queja' : ''}</div>
+      <div class="hacker-review-comment">“${review.comment}”</div>
     `;
     return item;
   }

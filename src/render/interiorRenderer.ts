@@ -5,6 +5,7 @@ import {
 } from '../simulation/constants';
 import {
   INTERIOR_EXIT_TILES,
+  type InteriorPropVisual,
   getInteriorRoomDef,
   getNearbyInteriorStation,
   isInteriorTileWalkable,
@@ -107,37 +108,53 @@ export class InteriorRenderer {
     ctx.fillText('SALIDA [Esc]', 5 * ts, 6 * ts + ts / 2 + 1);
     ctx.restore();
 
-    // 2. Stations
+    // 2. Stations & inspectable furniture props
     for (const station of room.stations) {
       const sx = station.col * ts;
       const sy = station.row * ts;
       const isHighlighted = nearbyStation?.id === station.id;
 
-      // Station base card/bench (recto)
       ctx.save();
-      ctx.fillStyle = isHighlighted ? '#FFFFFF' : '#F8FAFC';
-      ctx.strokeStyle = isHighlighted ? '#10B981' : station.accentColor;
-      ctx.lineWidth = isHighlighted ? 3 : 2;
-      ctx.fillRect(sx + 5, sy + 5, ts - 10, ts - 10);
-      ctx.strokeRect(sx + 5, sy + 5, ts - 10, ts - 10);
+      if (station.action === 'inspect_prop' && station.propVisual) {
+        // Subtle floor shadow + pixel-art prop
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(sx + 8, sy + ts - 10, ts - 16, 6);
 
-      // Accent top bar
-      ctx.fillStyle = station.accentColor;
-      ctx.fillRect(sx + 5, sy + 5, ts - 10, 8);
+        this.drawPropVisual(ctx, station.propVisual, sx, sy, ts);
 
-      if (station.spriteId) {
-        sprites.drawSprite(ctx, station.spriteId, sx + 12, sy + 14, ts - 24, ts - 24, {
-          frame:
-            station.spriteId === 'char_carlitos' || station.spriteId === 'char_pollito'
-              ? Math.floor(elapsedSec * 2) % 2
-              : 0,
-        });
+        if (isHighlighted) {
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+          ctx.fillRect(sx + 4, sy + 4, ts - 8, ts - 8);
+          ctx.strokeStyle = '#10B981';
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(sx + 4, sy + 4, ts - 8, ts - 8);
+        }
       } else {
-        // Clean workstation icon
-        ctx.fillStyle = '#1E293B';
-        ctx.fillRect(sx + 16, sy + 22, ts - 32, ts - 34);
-        ctx.fillStyle = '#38BDF8';
-        ctx.fillRect(sx + 19, sy + 25, ts - 38, ts - 42);
+        // Station base card/bench (recto)
+        ctx.fillStyle = isHighlighted ? '#FFFFFF' : '#F8FAFC';
+        ctx.strokeStyle = isHighlighted ? '#10B981' : station.accentColor;
+        ctx.lineWidth = isHighlighted ? 3 : 2;
+        ctx.fillRect(sx + 5, sy + 5, ts - 10, ts - 10);
+        ctx.strokeRect(sx + 5, sy + 5, ts - 10, ts - 10);
+
+        // Accent top bar
+        ctx.fillStyle = station.accentColor;
+        ctx.fillRect(sx + 5, sy + 5, ts - 10, 8);
+
+        if (station.spriteId) {
+          sprites.drawSprite(ctx, station.spriteId, sx + 12, sy + 14, ts - 24, ts - 24, {
+            frame:
+              station.spriteId === 'char_carlitos' || station.spriteId === 'char_pollito'
+                ? Math.floor(elapsedSec * 2) % 2
+                : 0,
+          });
+        } else {
+          // Clean workstation icon
+          ctx.fillStyle = '#1E293B';
+          ctx.fillRect(sx + 16, sy + 22, ts - 32, ts - 34);
+          ctx.fillStyle = '#38BDF8';
+          ctx.fillRect(sx + 19, sy + 25, ts - 38, ts - 42);
+        }
       }
 
       // Solo etiqueta corta
@@ -145,7 +162,7 @@ export class InteriorRenderer {
       ctx.font = '700 10px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#0F172A';
-      ctx.fillText(station.label, cx, sy + ts + 12);
+      ctx.fillText(station.label, cx, sy + ts + 11);
       ctx.restore();
     }
 
@@ -178,6 +195,152 @@ export class InteriorRenderer {
     }
 
     ctx.restore();
+  }
+
+  private drawPropVisual(
+    ctx: CanvasRenderingContext2D,
+    visual: InteriorPropVisual,
+    x: number,
+    y: number,
+    ts: number,
+  ): void {
+    const ux = ts / 16;
+    const uy = ts / 16;
+    const px = (gx: number, gy: number, gw: number, gh: number, color: string): void => {
+      ctx.fillStyle = color;
+      ctx.fillRect(
+        Math.round(x + gx * ux),
+        Math.round(y + gy * uy),
+        Math.max(1, Math.round(gw * ux)),
+        Math.max(1, Math.round(gh * uy)),
+      );
+    };
+
+    switch (visual) {
+      case 'bed':
+        // Wooden frame + headboard
+        px(2, 2, 12, 12, '#78350F');
+        px(2, 2, 12, 2, '#57321A');
+        // Sheet & pillow
+        px(3, 4, 10, 9, '#F8FAFC');
+        px(4, 4, 8, 3, '#E2E8F0');
+        // Blanket
+        px(3, 7, 10, 6, '#B91C1C');
+        px(3, 7, 10, 1, '#FDE68A');
+        break;
+
+      case 'fridge':
+        // Tall metal body
+        px(4, 1, 8, 13, '#CBD5E1');
+        px(4, 1, 7, 12, '#E2E8F0');
+        // Freezer seam & handles
+        px(4, 5, 8, 1, '#94A3B8');
+        px(10, 2, 1, 2, '#475569');
+        px(10, 7, 1, 3, '#475569');
+        // Magnets
+        px(6, 3, 1, 1, '#EF4444');
+        px(7, 8, 1, 1, '#10B981');
+        break;
+
+      case 'poster':
+        // Wooden frame & map/poster sheet
+        px(2, 2, 12, 11, '#78350F');
+        px(3, 3, 10, 9, '#FEF3C7');
+        // Stylized pins & route lines
+        px(4, 5, 8, 1, '#CBD5E1');
+        px(5, 7, 6, 1, '#CBD5E1');
+        px(5, 5, 2, 2, '#7C3AED');
+        px(9, 7, 2, 2, '#EF4444');
+        px(6, 6, 3, 1, '#DC2626');
+        break;
+
+      case 'server':
+        // Steel rack
+        px(3, 1, 10, 13, '#1E293B');
+        px(4, 2, 8, 3, '#334155');
+        px(4, 6, 8, 3, '#334155');
+        px(4, 10, 8, 3, '#334155');
+        // Blinking LEDs
+        px(5, 3, 1, 1, '#00FF66');
+        px(7, 3, 1, 1, '#22D3EE');
+        px(5, 7, 1, 1, '#00FF66');
+        px(9, 7, 2, 1, '#F59E0B');
+        px(5, 11, 1, 1, '#22D3EE');
+        px(7, 11, 1, 1, '#00FF66');
+        break;
+
+      case 'coffee':
+        // Counter & brewer
+        px(3, 8, 10, 6, '#78350F');
+        px(4, 3, 8, 6, '#334155');
+        px(5, 4, 6, 4, '#1E293B');
+        // Carafe & hot coffee
+        px(6, 5, 4, 3, '#451A03');
+        px(6, 5, 2, 1, '#92400E');
+        // Steam
+        px(7, 1, 1, 1, '#E2E8F0');
+        px(9, 2, 1, 1, '#CBD5E1');
+        break;
+
+      case 'locker':
+        px(4, 1, 8, 13, '#475569');
+        px(5, 2, 6, 11, '#64748B');
+        // Vents
+        px(6, 3, 4, 1, '#1E293B');
+        px(6, 5, 4, 1, '#1E293B');
+        // Handle & keyhole
+        px(9, 8, 1, 2, '#CBD5E1');
+        px(6, 11, 4, 1, '#334155');
+        break;
+
+      case 'board':
+        // Corkboard frame
+        px(2, 2, 12, 11, '#78350F');
+        px(3, 3, 10, 9, '#D97706');
+        // Pinned notes + red threads
+        px(4, 4, 3, 3, '#F8FAFC');
+        px(9, 4, 3, 3, '#FEF08A');
+        px(6, 8, 4, 3, '#F8FAFC');
+        px(6, 5, 4, 1, '#DC2626');
+        px(8, 6, 1, 3, '#DC2626');
+        break;
+
+      case 'crate':
+        // Wooden box
+        px(2, 3, 12, 11, '#B45309');
+        px(3, 4, 10, 9, '#D97706');
+        px(2, 3, 12, 1, '#78350F');
+        px(2, 13, 12, 1, '#78350F');
+        px(2, 3, 1, 11, '#78350F');
+        px(13, 3, 1, 11, '#78350F');
+        // Slats & label
+        px(3, 8, 10, 1, '#78350F');
+        px(5, 5, 5, 2, '#FEF3C7');
+        break;
+
+      case 'bucket':
+        // Handle & galvanized rim
+        px(5, 3, 6, 1, '#94A3B8');
+        px(4, 4, 8, 2, '#64748B');
+        // Compost inside
+        px(5, 4, 6, 2, '#4D7C0F');
+        px(6, 4, 3, 1, '#65A30D');
+        // Bucket body
+        px(4, 6, 8, 7, '#475569');
+        px(5, 6, 6, 6, '#64748B');
+        px(5, 12, 6, 1, '#334155');
+        break;
+
+      case 'scale':
+        // Weighing platform & body
+        px(3, 7, 10, 6, '#475569');
+        px(4, 4, 8, 3, '#CBD5E1');
+        px(5, 4, 6, 1, '#E2E8F0');
+        // Digital readout
+        px(5, 9, 6, 3, '#064E3B');
+        px(6, 10, 4, 1, '#10B981');
+        break;
+    }
   }
 
   private drawInteractionPrompt(

@@ -1,8 +1,8 @@
-import type { EdgeKind } from '../core/graph';
+import type { EdgeKind, TerrainType } from '../core/graph';
 
 export const TILE_SIZE = 56;
-export const GRID_COLS = 24;
-export const GRID_ROWS = 15;
+export const GRID_COLS = 60;
+export const GRID_ROWS = 38;
 
 export interface MilestoneSpec {
   level: number;
@@ -28,6 +28,9 @@ export const MILESTONES: MilestoneSpec[] = [
 
 export type NodeKind = 'source' | 'dryer' | 'packer' | 'market';
 
+export const TOWN_NODE_ID = 'node_town';
+export const POLLITO_NODE_ID = 'node_pollito';
+
 export interface NodeSpec {
   kind: NodeKind;
   name: string;
@@ -40,7 +43,7 @@ export interface NodeSpec {
 export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
   source: {
     kind: 'source',
-    name: 'Bosque (s)',
+    name: 'Proveedor (s)',
     shortLabel: 's',
     cost: 40,
     stage: 0,
@@ -69,6 +72,77 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     cost: 40,
     stage: 3,
     accentColor: '#C83E3B',
+  },
+};
+
+export type MushroomVariety =
+  | 'caquita'
+  | 'enigma'
+  | 'picantes'
+  | 'brillosos'
+  | 'alpinos';
+
+export interface MushroomSpec {
+  variety: MushroomVariety;
+  name: string;
+  terrain: Exclude<TerrainType, 'road'>;
+  biomeName: string;
+  baseQuality: number;
+  priceMultiplier: number;
+  transportWeightFactor: number;
+  perkLabel: string;
+}
+
+export const MUSHROOM_SPECS: Record<MushroomVariety, MushroomSpec> = {
+  caquita: {
+    variety: 'caquita',
+    name: 'Caquita',
+    terrain: 'forest',
+    biomeName: 'Bosque',
+    baseQuality: 30,
+    priceMultiplier: 1.0,
+    transportWeightFactor: 1.0,
+    perkLabel: '+2 capacidad salida',
+  },
+  enigma: {
+    variety: 'enigma',
+    name: 'Enigma',
+    terrain: 'meadow',
+    biomeName: 'Pradera',
+    baseQuality: 50,
+    priceMultiplier: 1.05,
+    transportWeightFactor: 0.85,
+    perkLabel: '+5% calidad en empaques',
+  },
+  picantes: {
+    variety: 'picantes',
+    name: 'Picantes',
+    terrain: 'desert',
+    biomeName: 'Desierto',
+    baseQuality: 45,
+    priceMultiplier: 1.15,
+    transportWeightFactor: 1.15,
+    perkLabel: 'Secaderos +12% cal. y +4 cap.',
+  },
+  brillosos: {
+    variety: 'brillosos',
+    name: 'Brillosos',
+    terrain: 'swamp',
+    biomeName: 'Pantano',
+    baseQuality: 65,
+    priceMultiplier: 1.25,
+    transportWeightFactor: 1.45,
+    perkLabel: 'Alto valor gourmet si se secan bien',
+  },
+  alpinos: {
+    variety: 'alpinos',
+    name: 'Alpinos',
+    terrain: 'mountain',
+    biomeName: 'Montaña',
+    baseQuality: 75,
+    priceMultiplier: 1.35,
+    transportWeightFactor: 1.75,
+    perkLabel: 'Máxima pureza natural',
   },
 };
 
@@ -146,9 +220,31 @@ export const MAX_REPUTATION = 5.0;
 export const INITIAL_REPUTATION = 2.0;
 export const RESTAURANT_UNLOCK_REPUTATION = 4.0;
 
-export const TOWN_COLS = 26;
-export const TOWN_ROWS = 20;
+export const TOWN_COLS = 40;
+export const TOWN_ROWS = 32;
 export const TOWN_TILE_SIZE = 48;
+
+export const TOWN_SPAWN = {
+  x: 16.5,
+  y: 16.5,
+  facing: 'down' as const,
+};
+
+export interface TownMailboxDef {
+  id: string;
+  name: string;
+  col: number;
+  row: number;
+}
+
+export const TOWN_MAILBOX_DEFS: ReadonlyArray<TownMailboxDef> = [
+  { id: 'mb_norte', name: 'Buzón Norte', col: 9, row: 7 },
+  { id: 'mb_plaza', name: 'Buzón Fuente', col: 13, row: 18 },
+  { id: 'mb_este', name: 'Buzón Tech', col: 24, row: 7 },
+  { id: 'mb_sur', name: 'Buzón Sur', col: 17, row: 27 },
+  { id: 'mb_oeste', name: 'Buzón Oeste', col: 3, row: 14 },
+  { id: 'mb_parque', name: 'Buzón Río', col: 33, row: 12 },
+];
 
 export const INTERIOR_COLS = 10;
 export const INTERIOR_ROWS = 7;

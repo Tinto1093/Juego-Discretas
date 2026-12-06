@@ -7,7 +7,7 @@ export class Camera2D {
   x = 0;
   y = 0;
   zoom = 1;
-  readonly minZoom = 0.55;
+  readonly minZoom = 0.22;
   readonly maxZoom = 2.4;
 
   fitWorld(worldWidth: number, worldHeight: number, viewWidth: number, viewHeight: number): void {

@@ -1,0 +1,111 @@
+import {
+  POLLITO_NODE_ID,
+  TOWN_NODE_ID,
+} from './constants';
+import {
+  advanceSimulation,
+  discoverPollitoFarm,
+  evaluateNetwork,
+  getNodeAtCell,
+  placeEdge,
+  placeNode,
+} from './engine';
+import type { GameState } from './state';
+import { WEB_DAG_NODES, computeWebEffects } from './webTree';
+
+export function setupDebugGraphScenario(state: GameState): void {
+  state.budget = Math.max(state.budget, 3000);
+  discoverPollitoFarm(state);
+
+  const ensureNode = (kind: 'source' | 'dryer' | 'packer', col: number, row: number): string => {
+    const existing = getNodeAtCell(state, col, row);
+    if (existing) return existing.id;
+    placeNode(state, kind, col, row);
+    return getNodeAtCell(state, col, row)!.id;
+  };
+
+  // Proveedores en múltiples biomas: Finca de Pollito (7,19 Bosque/Caquita), Pantano (45,15 Brillosos), Montaña (19,4 Alpinos)
+  // Secaderos en Desierto Norte (30,5) y Pradera (21,14); Empaques en Pradera (28,17) y (32,21) hacia Pueblo Capicúa (30,19)
+  const srcSwampId = ensureNode('source', 45, 15);
+  const srcMountainId = ensureNode('source', 19, 4);
+  const dryDesertId = ensureNode('dryer', 30, 5);
+  const dryMeadowId = ensureNode('dryer', 21, 14);
+  const pckNorthId = ensureNode('packer', 28, 17);
+  const pckSouthId = ensureNode('packer', 32, 21);
+
+  const tryEdge = (from: string, to: string, kind: 'trail' | 'road' = 'trail'): void => {
+    const already = state.edges.some((e) => e.from === from && e.to === to);
+    if (!already) {
+      placeEdge(state, from, to, kind);
+    }
+  };
+
+  // Rutas paralelas y alternativas para probar Dijkstra, Edmonds-Karp, Corte Mínimo y Kruskal
+  tryEdge(POLLITO_NODE_ID, dryMeadowId, 'trail');
+  tryEdge(POLLITO_NODE_ID, dryDesertId, 'trail');
+  tryEdge(srcSwampId, dryMeadowId, 'trail');
+  tryEdge(srcSwampId, dryDesertId, 'road');
+  tryEdge(srcMountainId, dryDesertId, 'trail');
+  tryEdge(dryDesertId, pckNorthId, 'road');
+  tryEdge(dryDesertId, pckSouthId, 'trail');
+  tryEdge(dryMeadowId, pckNorthId, 'trail');
+  tryEdge(dryMeadowId, pckSouthId, 'trail');
+  tryEdge(pckNorthId, TOWN_NODE_ID, 'road');
+  tryEdge(pckSouthId, TOWN_NODE_ID, 'trail');
+  // Arista paralela hacia Pueblo Capicúa para demostrar capacidad y corte mínimo
+  if (state.edges.filter((e) => e.from === pckNorthId && e.to === TOWN_NODE_ID).length < 2) {
+    placeEdge(state, pckNorthId, TOWN_NODE_ID, 'trail');
+  }
+
+  state.tutorialStep = 'completed';
+  state.altLocked = true;
+  state.analysis = evaluateNetwork(state);
+  state.statusMessage =
+    'Debug: Red multi-bioma montada hacia Pueblo Capicúa (Bosque, Pantano, Montaña, Desierto y Pradera).';
+}
+
+export function debugGrantBudget(state: GameState, amount = 5000): void {
+  state.budget += amount;
+  state.statusMessage = `Debug: +$${amount} añadidos (Total: $${state.budget}).`;
+}
+
+export function debugUnlockAllDag(state: GameState): void {
+  discoverPollitoFarm(state);
+  const beforeEffects = computeWebEffects(state.unlockedWebNodes);
+
+  for (const node of WEB_DAG_NODES) {
+    if (!state.unlockedWebNodes.includes(node.id)) {
+      state.unlockedWebNodes.push(node.id);
+    }
+  }
+
+  const afterEffects = computeWebEffects(state.unlockedWebNodes);
+  const flowDelta = afterEffects.flowCapacityBonus - beforeEffects.flowCapacityBonus;
+  if (flowDelta > 0) {
+    for (const edge of state.edges) {
+      edge.capacity += flowDelta;
+    }
+  }
+
+  state.tutorialStep = 'completed';
+  state.analysis = evaluateNetwork(state);
+  state.statusMessage = `Debug: Árbol DAG completo desbloqueado (${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}).`;
+}
+
+export function debugStepCycle(state: GameState): boolean {
+  const wasPaused = state.paused;
+  state.paused = false;
+  state.cycleProgress = state.cycleDuration;
+  const ran = advanceSimulation(state, 0.016);
+  state.paused = wasPaused;
+  if (ran && state.lastCycleReport) {
+    state.statusMessage = `Debug Ciclo #${state.lastCycleReport.cycleNumber}: ${state.lastCycleReport.delivered}/${state.lastCycleReport.demand} uds · +$${state.lastCycleReport.revenue}.`;
+  }
+  return ran;
+}
+
+export function debugBoostReputation(state: GameState): void {
+  state.reputation = 4.5;
+  state.analysis = evaluateNetwork(state);
+  state.statusMessage = 'Debug: Reputación fijada en 4.5★ (Restaurante Gourmet listo si hay red).';
+}

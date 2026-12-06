@@ -14,3 +14,8 @@
 
 ## 3. Regla de Seguridad para Nuevas Skills
 - Antes de agregar cualquier skill nueva adicional a `.agents/skills/`, auditarla obligatoriamente con `.agents/skills/skill-inspector/SKILL.md` y reportar su veredicto (`APPROVE` / `CAUTION` / `REJECT`).
+
+## 4. Sincronización Obligatoria con GitHub (`origin`)
+- **SIEMPRE** antes de editar, hacer `pull` o hacer `push`, ejecutar `git fetch origin` y revisar el estado respecto a `origin/main` y las ramas remotas.
+- Si no hay cambios nuevos de compañeros más allá de lo editado localmente, hacer `push` normal al repositorio.
+- Si un compañero editó o subió cambios, inspeccionar qué hizo (`git log HEAD..origin/main`, `git diff --stat`), resumírselo al usuario y decidir en base a eso antes de integrar o pushear.

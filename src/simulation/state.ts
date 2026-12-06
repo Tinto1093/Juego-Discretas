@@ -1,9 +1,14 @@
 import type { EdgeId, EdgeKind, NodeId } from '../core/graph';
+import type { SpriteId } from '../render/spriteRegistry';
 import {
   CYCLE_DURATION_SEC,
   INITIAL_BUDGET,
   INITIAL_REPUTATION,
   MILESTONES,
+  POLLITO_NODE_ID,
+  TOWN_MAILBOX_DEFS,
+  TOWN_NODE_ID,
+  TOWN_SPAWN,
   type NodeKind,
 } from './constants';
 import { createValleyMap, type WorldMap } from './map';
@@ -13,7 +18,6 @@ export type ToolMode =
   | 'source'
   | 'dryer'
   | 'packer'
-  | 'market'
   | 'trail'
   | 'delete';
 
@@ -29,6 +33,21 @@ export type InteriorKind =
   | 'packer'
   | 'market';
 
+export type NodeEnvironmentKind =
+  | 'town'
+  | 'pollito_farm'
+  | 'source'
+  | 'dryer'
+  | 'packer'
+  | 'market';
+
+export type TutorialStep =
+  | 'talk_carlitos'
+  | 'discover_pollito'
+  | 'visit_pollito'
+  | 'connect_network'
+  | 'completed';
+
 export interface CustomerReview {
   id: string;
   author: string;
@@ -43,16 +62,20 @@ export interface CustomerReview {
 export interface NpcDialogueOption {
   id: string;
   label: string;
-  action: 'collect_pollito' | 'register_carlitos' | 'open_pc' | 'close';
+  action: 'collect_pollito' | 'register_carlitos' | 'discover_pollito' | 'open_pc' | 'close';
 }
 
 export interface NpcDialogueState {
-  npcId: 'carlitos' | 'pollito' | 'police';
+  npcId: 'carlitos' | 'pollito' | 'police' | 'inspect';
   speaker: string;
   subtitle: string;
-  spriteId: 'char_carlitos' | 'char_pollito' | 'npc_police';
+  spriteId: SpriteId;
   text: string;
   options: NpcDialogueOption[];
+}
+
+export interface GameSettings {
+  typewriterEnabled: boolean;
 }
 
 export interface MailboxState {
@@ -78,6 +101,7 @@ export interface TownState {
   mailboxes: MailboxState[];
   lastMailboxId: string | null;
   suspicion: number; // 0..100
+  restaurantInaugurated: boolean;
 }
 
 export interface InteriorState {
@@ -99,6 +123,9 @@ export interface SimNode {
   label: string;
   qualityLevel: number;
   capacityLevel: number;
+  fixed?: boolean;
+  environmentKind: NodeEnvironmentKind;
+  discovered: boolean;
 }
 
 export interface SimEdge {
@@ -168,11 +195,16 @@ export interface GameState {
   analysis: NetworkAnalysis;
   viewMode: ViewMode;
   previousViewMode: 'town' | 'network';
+  currentNodeId: NodeId;
+  tutorialStep: TutorialStep;
   reputation: number;
   unlockedWebNodes: string[];
   reviews: CustomerReview[];
   carlitosPcOpen: boolean;
   graphModalOpen: boolean;
+  characterMenuOpen: boolean;
+  debugMode: boolean;
+  settings: GameSettings;
   activeDialogue: NpcDialogueState | null;
   town: TownState;
   interior: InteriorState | null;
@@ -202,9 +234,35 @@ export function createEmptyAnalysis(): NetworkAnalysis {
 }
 
 export function createInitialGameState(): GameState {
+  const map = createValleyMap();
+  const townNode: SimNode = {
+    id: TOWN_NODE_ID,
+    kind: 'market',
+    col: 30,
+    row: 19,
+    label: 'Pueblo Capicúa',
+    qualityLevel: 0,
+    capacityLevel: 0,
+    fixed: true,
+    environmentKind: 'town',
+    discovered: true,
+  };
+  const pollitoNode: SimNode = {
+    id: POLLITO_NODE_ID,
+    kind: 'source',
+    col: 7,
+    row: 19,
+    label: 'Finca de Pollito',
+    qualityLevel: 0,
+    capacityLevel: 0,
+    fixed: true,
+    environmentKind: 'pollito_farm',
+    discovered: false,
+  };
+
   return {
-    map: createValleyMap(),
-    nodes: [],
+    map,
+    nodes: [townNode, pollitoNode],
     edges: [],
     nextNodeSeq: 1,
     nextEdgeSeq: 1,
@@ -225,20 +283,27 @@ export function createInitialGameState(): GameState {
     altHeld: false,
     altLocked: false,
     lastCycleReport: null,
-    statusMessage: `Coloca un Bosque (s) o recorre el pueblo para empezar el ${MILESTONES[0].name}.`,
+    statusMessage: `Habla con Carlitos en Pueblo Capicúa para descubrir a tu primer proveedor (${MILESTONES[0].name}).`,
     analysis: createEmptyAnalysis(),
     viewMode: 'town',
     previousViewMode: 'town',
+    currentNodeId: TOWN_NODE_ID,
+    tutorialStep: 'talk_carlitos',
     reputation: INITIAL_REPUTATION,
     unlockedWebNodes: [],
     reviews: [],
     carlitosPcOpen: false,
     graphModalOpen: false,
+    characterMenuOpen: false,
+    debugMode: false,
+    settings: {
+      typewriterEnabled: true,
+    },
     activeDialogue: null,
     town: {
-      playerX: 5.5,
-      playerY: 8.5,
-      facing: 'down',
+      playerX: TOWN_SPAWN.x,
+      playerY: TOWN_SPAWN.y,
+      facing: TOWN_SPAWN.facing,
       walkPhase: 0,
       isMoving: false,
       rawMushrooms: 0,
@@ -246,14 +311,17 @@ export function createInitialGameState(): GameState {
       registeredOrders: 0,
       registeredQuality: 0,
       manualDispatches: 0,
-      mailboxes: [
-        { id: 'mb_norte', name: 'Buzón Norte', col: 8, row: 7, heat: 0, lockedCycles: 0 },
-        { id: 'mb_plaza', name: 'Buzón Central', col: 12, row: 14, heat: 0, lockedCycles: 0 },
-        { id: 'mb_este', name: 'Buzón Este', col: 20, row: 8, heat: 0, lockedCycles: 0 },
-        { id: 'mb_sur', name: 'Buzón Laguna', col: 13, row: 16, heat: 0, lockedCycles: 0 },
-      ],
+      mailboxes: TOWN_MAILBOX_DEFS.map((mb) => ({
+        id: mb.id,
+        name: mb.name,
+        col: mb.col,
+        row: mb.row,
+        heat: 0,
+        lockedCycles: 0,
+      })),
       lastMailboxId: null,
       suspicion: 0,
+      restaurantInaugurated: false,
     },
     interior: null,
   };

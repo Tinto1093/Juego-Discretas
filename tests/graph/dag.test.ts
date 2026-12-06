@@ -28,7 +28,7 @@ function makeNode(
 }
 
 describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
-  it('valida WEB_DAG_NODES como un DAG acíclico de 19 nodos con orden topológico válido', () => {
+  it('valida WEB_DAG_NODES como un DAG acíclico de 24 nodos en 4 ramas con orden topológico válido', () => {
     const result = validateDag(WEB_DAG_NODES);
 
     expect(result.isDag).toBe(true);
@@ -36,8 +36,18 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
     expect(result.cycleNodeIds).toEqual([]);
     expect(result.missingPrerequisites).toEqual([]);
     expect(result.duplicateIds).toEqual([]);
-    expect(result.topoOrder).toHaveLength(19);
-    expect(new Set(result.topoOrder).size).toBe(19);
+    expect(result.topoOrder).toHaveLength(24);
+    expect(new Set(result.topoOrder).size).toBe(24);
+
+    const branches = new Set(WEB_DAG_NODES.map((n) => n.branch));
+    expect(branches).toEqual(
+      new Set(['dark_clearnet', 'cripto_lavado', 'opsec_anon', 'logistica_red']),
+    );
+    for (const branch of branches) {
+      expect(WEB_DAG_NODES.filter((n) => n.branch === branch)).toHaveLength(6);
+    }
+    expect(WEB_DAG_NODES.find((n) => n.id === 'prov_pollito')?.branch).toBe('logistica_red');
+    expect(WEB_DAG_NODES.find((n) => n.id === 'prov_pollito')?.tier).toBe(1);
 
     const pos = new Map<string, number>();
     result.topoOrder.forEach((id, index) => pos.set(id, index));
@@ -152,32 +162,32 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
     expect(missing.missingPrerequisites).toEqual([]);
 
     // 2. Ya desbloqueada (probado con Set y arreglo)
-    const already = canUnlockDagNode(WEB_DAG_NODES, new Set(['ux_catalog']), 'ux_catalog', 1000);
+    const already = canUnlockDagNode(WEB_DAG_NODES, new Set(['app_catalog']), 'app_catalog', 1000);
     expect(already.ok).toBe(false);
     expect(already.reason).toBe('Esta mejora ya fue desbloqueada.');
     expect(already.missingPrerequisites).toEqual([]);
 
     // 3. Prerrequisitos faltantes (devuelve lista exacta)
-    const missingPrereq = canUnlockWebNode(['cw_mirrors'], 'cw_clearnet', 1000);
+    const missingPrereq = canUnlockWebNode(['app_mirrors'], 'app_gourmet', 1000);
     expect(missingPrereq.ok).toBe(false);
     expect(missingPrereq.reason).toBe('Faltan prerrequisitos por desbloquear.');
-    expect(missingPrereq.missingPrerequisites).toEqual(['op_escrow']);
+    expect(missingPrereq.missingPrerequisites).toEqual(['sec_escrow']);
 
-    const missingBothPrereqs = canUnlockWebNode([], 'cw_clearnet', 1000);
+    const missingBothPrereqs = canUnlockWebNode([], 'app_gourmet', 1000);
     expect(missingBothPrereqs.ok).toBe(false);
-    expect(missingBothPrereqs.missingPrerequisites).toEqual(['cw_mirrors', 'op_escrow']);
+    expect(missingBothPrereqs.missingPrerequisites).toEqual(['app_mirrors', 'sec_escrow']);
 
     // 4. Presupuesto insuficiente
-    const lowBudget = canUnlockWebNode(['ux_catalog'], 'ux_reviews', 79);
+    const lowBudget = canUnlockWebNode(['app_catalog'], 'app_reviews', 79);
     expect(lowBudget.ok).toBe(false);
     expect(lowBudget.reason).toContain('Presupuesto insuficiente');
     expect(lowBudget.missingPrerequisites).toEqual([]);
 
     // 5. Desbloqueo válido (presupuesto exacto y sin parámetro budget)
-    const exactBudget = canUnlockWebNode(['ux_catalog'], 'ux_reviews', 80);
+    const exactBudget = canUnlockWebNode(['app_catalog'], 'app_reviews', 80);
     expect(exactBudget).toEqual({ ok: true, missingPrerequisites: [] });
 
-    const noBudgetCheck = canUnlockDagNode(WEB_DAG_NODES, ['cw_mirrors', 'op_escrow'], 'cw_clearnet');
+    const noBudgetCheck = canUnlockDagNode(WEB_DAG_NODES, ['app_mirrors', 'sec_escrow'], 'app_gourmet');
     expect(noBudgetCheck).toEqual({ ok: true, missingPrerequisites: [] });
   });
 
@@ -210,30 +220,33 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
       suspicionReduction: 0,
     });
 
-    // Con todas las 19 mejoras de WEB_DAG_NODES desbloqueadas
+    // Con todas las 24 mejoras de WEB_DAG_NODES desbloqueadas
     const allIds = WEB_DAG_NODES.map((n) => n.id);
     const fullEffects = computeWebEffects(allIds);
-    expect(fullEffects.priceBonus).toBeCloseTo(30.5, 6);
-    expect(fullEffects.shippingDiscountPct).toBeCloseTo(0.6, 6);
+    expect(fullEffects.priceBonus).toBeCloseTo(34, 6);
+    expect(fullEffects.shippingDiscountPct).toBeCloseTo(0.58, 6);
     expect(fullEffects.shippingDiscountPct).toBeLessThanOrEqual(0.65);
-    expect(fullEffects.qualityRetentionBonus).toBeCloseTo(50, 6);
+    expect(fullEffects.qualityRetentionBonus).toBeCloseTo(29, 6);
     expect(fullEffects.reputationGainBonus).toBeCloseTo(0.7, 6);
-    expect(fullEffects.complaintDampening).toBeCloseTo(0.42, 6);
+    expect(fullEffects.complaintDampening).toBeCloseTo(0.6, 6);
     expect(fullEffects.complaintDampening).toBeLessThanOrEqual(0.75);
-    expect(fullEffects.flowCapacityBonus).toBe(12);
-    expect(fullEffects.demandBonus).toBe(22);
-    expect(fullEffects.suspicionReduction).toBe(0.6); // clamped a <= 0.6
+    expect(fullEffects.flowCapacityBonus).toBe(16);
+    expect(fullEffects.demandBonus).toBe(18);
+    expect(fullEffects.suspicionReduction).toBeCloseTo(0.6, 6); // clamped a <= 0.6
 
     // Verifica explícitamente el clamping superior (<= 0.65, <= 0.75 y <= 0.6) e inferior (>= 0)
     WEB_DAG_NODES.push({
       id: '__test_clamp_over__',
       label: 'Test Over Clamp',
-      branch: 'logistica_grafos',
+      branch: 'logistica_red',
       tier: 3,
       cost: 1,
       prerequisites: [],
       effects: { shippingDiscountPct: 0.5, complaintDampening: 0.9, suspicionReduction: 0.9 },
       description: 'Temporal para verificar límites',
+      iconCode: 'TST',
+      colSlot: 2,
+      rowSlot: 3,
     });
     try {
       const clampedHigh = computeWebEffects([...allIds, '__test_clamp_over__']);
@@ -247,12 +260,15 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
     WEB_DAG_NODES.push({
       id: '__test_clamp_under__',
       label: 'Test Under Clamp',
-      branch: 'opsec_cripto',
+      branch: 'opsec_anon',
       tier: 1,
       cost: 1,
       prerequisites: [],
       effects: { shippingDiscountPct: -0.4, complaintDampening: -0.2, suspicionReduction: -0.3 },
       description: 'Temporal para verificar límite inferior',
+      iconCode: 'UND',
+      colSlot: 2,
+      rowSlot: 3,
     });
     try {
       const clampedLow = computeWebEffects(['__test_clamp_under__']);

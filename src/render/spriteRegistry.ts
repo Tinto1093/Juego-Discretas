@@ -1,8 +1,9 @@
 export type SpriteId =
-  // Terreno (6)
+  // Terreno (7)
   | 'tile_grass'
   | 'tile_path'
   | 'tile_forest'
+  | 'tile_desert'
   | 'tile_swamp'
   | 'tile_water'
   | 'tile_mountain'
@@ -18,14 +19,17 @@ export type SpriteId =
   | 'node_packer'
   | 'node_post_market'
   | 'node_restaurant'
-  // Ítems (2)
+  | 'node_restaurant_wide'
+  // Ítems y props (3)
   | 'item_mushroom_raw'
-  | 'item_mushroom_packed';
+  | 'item_mushroom_packed'
+  | 'prop_fountain';
 
 export const SPRITE_IDS: readonly SpriteId[] = [
   'tile_grass',
   'tile_path',
   'tile_forest',
+  'tile_desert',
   'tile_swamp',
   'tile_water',
   'tile_mountain',
@@ -39,8 +43,10 @@ export const SPRITE_IDS: readonly SpriteId[] = [
   'node_packer',
   'node_post_market',
   'node_restaurant',
+  'node_restaurant_wide',
   'item_mushroom_raw',
   'item_mushroom_packed',
+  'prop_fountain',
 ] as const;
 
 export interface SpriteDrawOptions {
@@ -150,6 +156,9 @@ export class SpriteRegistry {
       case 'tile_forest':
         this.drawForestTile(px);
         break;
+      case 'tile_desert':
+        this.drawDesertTile(px);
+        break;
       case 'tile_swamp':
         this.drawSwampTile(px);
         break;
@@ -189,11 +198,17 @@ export class SpriteRegistry {
       case 'node_restaurant':
         this.drawRestaurantNode(px);
         break;
+      case 'node_restaurant_wide':
+        this.drawWideRestaurantNode(ctx, w, h);
+        break;
       case 'item_mushroom_raw':
         this.drawRawMushroom(px);
         break;
       case 'item_mushroom_packed':
         this.drawPackedMushroom(px);
+        break;
+      case 'prop_fountain':
+        this.drawFountainProp(px, frame);
         break;
     }
 
@@ -244,6 +259,21 @@ export class SpriteRegistry {
     // Highlights & undergrowth
     px(5, 4, 2, 1, '#68A366');
     px(12, 13, 2, 2, '#467346');
+  }
+
+  private drawDesertTile(px: PixelFn): void {
+    px(0, 0, 16, 16, '#E6CFA0');
+    // Warm sand dunes
+    px(1, 3, 7, 2, '#DFC085');
+    px(8, 6, 7, 2, '#D8B675');
+    px(2, 10, 8, 2, '#DFC085');
+    px(1, 2, 5, 1, '#F2DFB8');
+    px(9, 5, 5, 1, '#F2DFB8');
+    // Small desert cactus & pebbles
+    px(12, 10, 2, 4, '#6E8F4E');
+    px(11, 11, 1, 2, '#6E8F4E');
+    px(14, 11, 1, 1, '#6E8F4E');
+    px(4, 13, 2, 1, '#B8955A');
   }
 
   private drawSwampTile(px: PixelFn): void {
@@ -497,6 +527,39 @@ export class SpriteRegistry {
     }
   }
 
+  private drawWideRestaurantNode(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    // Cohesive 8x3 wide restaurant construction structure (32x12 virtual grid)
+    const ux = w / 32;
+    const uy = h / 12;
+    const rect = (gx: number, gy: number, gw: number, gh: number, color: string): void => {
+      ctx.fillStyle = color;
+      ctx.fillRect(gx * ux, gy * uy, gw * ux, gh * uy);
+    };
+
+    // Techo amplio de obra
+    rect(2, 1, 28, 2, '#475569');
+    rect(3, 2, 26, 1, '#64748B');
+    // Fachada ancha de concreto y ventanales en obra
+    rect(1, 3, 30, 8, '#CBD5E1');
+    rect(2, 4, 28, 6, '#94A3B8');
+    // Columnas / andamios verticales
+    rect(1, 3, 1, 8, '#57534E');
+    rect(10, 3, 1, 8, '#57534E');
+    rect(21, 3, 1, 8, '#57534E');
+    rect(30, 3, 1, 8, '#57534E');
+    // Ventanas centrales oscuras sin vidrio aún
+    rect(4, 5, 5, 3, '#334155');
+    rect(12, 5, 8, 3, '#334155');
+    rect(23, 5, 5, 3, '#334155');
+    // Puerta doble central en obra
+    rect(14, 8, 4, 3, '#78350F');
+    // Cinta de precaución continua de lado a lado
+    for (let i = 1; i < 31; i += 2) {
+      rect(i, 7, 1, 1, '#FACC15');
+      rect(i + 1, 7, 1, 1, '#18181B');
+    }
+  }
+
   private drawRawMushroom(px: PixelFn): void {
     // Cap (wild amber-brown with pale spots)
     px(5, 3, 6, 2, '#A16207');
@@ -523,6 +586,35 @@ export class SpriteRegistry {
     px(4, 9, 4, 3, '#FFFFFF');
     px(4, 10, 3, 1, '#1E293B');
     px(10, 8, 2, 2, '#2D7D5B');
+  }
+
+  private drawFountainProp(px: PixelFn, frame: number): void {
+    const ripple = Math.abs(frame) % 2 === 1;
+    // Borde exterior de piedra
+    px(1, 1, 14, 14, '#94A3B8');
+    px(2, 1, 12, 1, '#CBD5E1');
+    px(1, 2, 1, 12, '#CBD5E1');
+    px(2, 14, 12, 1, '#64748B');
+    px(14, 2, 1, 12, '#64748B');
+
+    // Espejo de agua
+    px(2, 2, 12, 12, '#2B7BB9');
+    px(3, 3, 10, 10, '#3898DB');
+
+    // Ondas animadas
+    px(ripple ? 3 : 4, 4, 3, 1, '#9BD8F8');
+    px(ripple ? 10 : 9, 11, 3, 1, '#9BD8F8');
+    px(4, ripple ? 10 : 11, 2, 1, '#BAE6FD');
+
+    // Pedestal central y plato superior
+    px(6, 6, 4, 4, '#CBD5E1');
+    px(7, 7, 2, 2, '#E2E8F0');
+    px(6, 9, 4, 1, '#64748B');
+
+    // Chorro de agua central animado
+    px(7, ripple ? 4 : 5, 2, 3, '#E0F2FE');
+    px(ripple ? 6 : 7, 4, 1, 1, '#FFFFFF');
+    px(ripple ? 9 : 8, 4, 1, 1, '#FFFFFF');
   }
 }
 

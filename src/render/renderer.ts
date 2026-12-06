@@ -1,7 +1,7 @@
 import { type EdgeId, type NodeId } from '../core/graph';
 import { NODE_SPECS } from '../simulation/constants';
 import { canPlaceEdge, canPlaceNode, getNodeById } from '../simulation/engine';
-import { computeEdgeMetrics, tileCenterPx } from '../simulation/map';
+import { computeEdgeMetrics, getBiomeBonusForNode, getCell, getMushroomSpecForTerrain, tileCenterPx } from '../simulation/map';
 import { isAltVisionActive, type GameState, type SimNode } from '../simulation/state';
 import { renderAltOverlay } from './altOverlay';
 import type { Camera2D, Point2D } from './camera';
@@ -68,7 +68,11 @@ export class GameRenderer {
     ctx.translate(camera.x, camera.y);
     ctx.scale(camera.zoom, camera.zoom);
 
-    this.curves = buildEdgeCurves(state.nodes, state.edges, state.map.tileSize);
+    this.curves = buildEdgeCurves(
+      state.nodes.filter((n) => n.discovered),
+      state.edges,
+      state.map.tileSize,
+    );
 
     this.drawMap(ctx, state, sprites);
     this.drawEdges(ctx, state, hover, elapsedSec);
@@ -106,34 +110,31 @@ export class GameRenderer {
           const tileSpriteId: SpriteId =
             cell.terrain === 'forest'
               ? 'tile_forest'
-              : cell.terrain === 'swamp'
-                ? 'tile_swamp'
-                : cell.terrain === 'mountain'
-                  ? 'tile_mountain'
-                  : cell.terrain === 'road'
-                    ? 'tile_path'
-                    : 'tile_grass';
+              : cell.terrain === 'desert'
+                ? 'tile_desert'
+                : cell.terrain === 'swamp'
+                  ? 'tile_swamp'
+                  : cell.terrain === 'mountain'
+                    ? 'tile_mountain'
+                    : cell.terrain === 'road'
+                      ? 'tile_path'
+                      : 'tile_grass';
 
           const spriteAlpha =
             cell.terrain === 'meadow'
-              ? 0.14
-              : cell.terrain === 'forest'
-                ? cell.isSourceZone
-                  ? 0.34
-                  : 0.28
-                : 0.36;
+              ? 0.42
+              : cell.terrain === 'desert'
+                ? 0.52
+                : cell.terrain === 'forest'
+                  ? 0.46
+                  : 0.48;
 
           sprites.drawSprite(ctx, tileSpriteId, x, y, ts, ts, { alpha: spriteAlpha });
-
-          if (cell.isSourceZone) {
-            ctx.fillStyle = 'rgba(216, 231, 212, 0.35)';
-            ctx.fillRect(x, y, ts, ts);
-          } else if (cell.isMarketZone) {
-            ctx.fillStyle = 'rgba(239, 234, 224, 0.55)';
-            ctx.fillRect(x, y, ts, ts);
-          }
+        } else if (cell.terrain === 'meadow') {
+          ctx.fillStyle = '#E4EED6';
+          ctx.fillRect(x, y, ts, ts);
         } else if (cell.terrain === 'forest') {
-          ctx.fillStyle = cell.isSourceZone ? '#D8E7D4' : '#E2EDE0';
+          ctx.fillStyle = '#E2EDE0';
           ctx.fillRect(x, y, ts, ts);
           // Micro-árbol minimalista
           ctx.fillStyle = '#9BB899';
@@ -141,6 +142,9 @@ export class GameRenderer {
           ctx.arc(x + ts * 0.32, y + ts * 0.36, 3.2, 0, Math.PI * 2);
           ctx.arc(x + ts * 0.68, y + ts * 0.66, 2.6, 0, Math.PI * 2);
           ctx.fill();
+        } else if (cell.terrain === 'desert') {
+          ctx.fillStyle = '#EEDCB3';
+          ctx.fillRect(x, y, ts, ts);
         } else if (cell.terrain === 'swamp') {
           ctx.fillStyle = '#CBD9D2';
           ctx.fillRect(x, y, ts, ts);
@@ -151,9 +155,6 @@ export class GameRenderer {
           ctx.moveTo(x + 8, y + ts - 8);
           ctx.lineTo(x + ts - 8, y + 8);
           ctx.stroke();
-        } else if (cell.isMarketZone) {
-          ctx.fillStyle = '#EFEAE0';
-          ctx.fillRect(x, y, ts, ts);
         }
       }
     }
@@ -173,18 +174,6 @@ export class GameRenderer {
       ctx.lineTo(worldW, y);
     }
     ctx.stroke();
-
-    // Delimitadores de zona fuente y zona mercado
-    ctx.save();
-    ctx.setLineDash([6, 5]);
-    ctx.lineWidth = 1.5;
-
-    ctx.strokeStyle = '#6C9A6E';
-    ctx.strokeRect(ts, 2 * ts, 4 * ts, 11 * ts);
-
-    ctx.strokeStyle = '#B5847E';
-    ctx.strokeRect(19 * ts, 2 * ts, 4 * ts, 11 * ts);
-    ctx.restore();
 
     // Borde exterior
     ctx.strokeStyle = '#CFC7B8';
@@ -287,7 +276,7 @@ export class GameRenderer {
   ): void {
     const tool = state.activeTool;
 
-    if (tool === 'source' || tool === 'dryer' || tool === 'packer' || tool === 'market') {
+    if (tool === 'source' || tool === 'dryer' || tool === 'packer') {
       if (!hover.cell) return;
       const check = canPlaceNode(state, tool, hover.cell.col, hover.cell.row);
       const center = tileCenterPx(hover.cell.col, hover.cell.row, state.map.tileSize);
@@ -307,6 +296,36 @@ export class GameRenderer {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = check.ok ? '#222428' : '#991B1B';
       ctx.fillText(NODE_SPECS[tool].shortLabel, center.x, center.y);
+
+      const cell = getCell(state.map, hover.cell.col, hover.cell.row);
+      let pillLabel: string | null = null;
+      if (check.ok && cell) {
+        if (tool === 'source') {
+          const mushroom = getMushroomSpecForTerrain(cell.terrain);
+          const formatFactor = Number.isInteger(mushroom.transportWeightFactor)
+            ? mushroom.transportWeightFactor.toFixed(1)
+            : String(mushroom.transportWeightFactor);
+          pillLabel = `Hongo ${mushroom.name} · ${mushroom.baseQuality}% cal · Peso ×${formatFactor}`;
+        } else {
+          const biome = getBiomeBonusForNode(cell.terrain, tool);
+          pillLabel = biome.label;
+        }
+      }
+
+      if (pillLabel) {
+        ctx.globalAlpha = 1;
+        ctx.font = '600 10.5px system-ui, sans-serif';
+        const bw = ctx.measureText(pillLabel).width + 12;
+        const bx = center.x - bw * 0.5;
+        const by = center.y - 38;
+        ctx.fillStyle = tool === 'source' ? '#ECFDF5' : '#FFFBEB';
+        ctx.strokeStyle = tool === 'source' ? '#2D7D5B' : '#D97706';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(bx, by, bw, 18);
+        ctx.strokeRect(bx, by, bw, 18);
+        ctx.fillStyle = tool === 'source' ? '#065F46' : '#92400E';
+        ctx.fillText(pillLabel, center.x, by + 9.5);
+      }
       ctx.restore();
       return;
     }
@@ -333,11 +352,16 @@ export class GameRenderer {
           pillText = check.reason ?? 'Inválido';
         }
       } else if (hover.cell) {
+        const originTerrain =
+          fromNode.kind === 'source'
+            ? getCell(state.map, fromNode.col, fromNode.row)?.terrain
+            : undefined;
         const m = computeEdgeMetrics(
           state.map,
           { col: fromNode.col, row: fromNode.row },
           hover.cell,
           'trail',
+          originTerrain,
         );
         pillText = `~$${m.buildCost}`;
       }
@@ -377,11 +401,16 @@ export class GameRenderer {
     sprites?: SpriteRegistry,
   ): void {
     for (const node of state.nodes) {
+      if (!node.discovered) continue;
       const center = tileCenterPx(node.col, node.row, state.map.tileSize);
       const isEdgeStart = state.selectedEdgeStartNodeId === node.id;
       const isNodeSelected = state.selectedNodeId === node.id;
+      const isCurrentLocation = state.currentNodeId === node.id;
       const isHovered = hover.nodeId === node.id;
-      const isDeleteHover = state.activeTool === 'delete' && isHovered;
+      const isDeleteHover = state.activeTool === 'delete' && isHovered && !node.fixed;
+
+      const cell = node.kind === 'source' ? getCell(state.map, node.col, node.row) : undefined;
+      const varietySublabel = cell ? getMushroomSpecForTerrain(cell.terrain).name : undefined;
 
       this.drawNodeGlyph(
         ctx,
@@ -389,8 +418,10 @@ export class GameRenderer {
         center,
         isEdgeStart,
         isNodeSelected,
+        isCurrentLocation,
         isHovered,
         isDeleteHover,
+        varietySublabel,
         sprites,
       );
     }
@@ -402,19 +433,21 @@ export class GameRenderer {
     center: Point2D,
     isEdgeStart: boolean,
     isNodeSelected: boolean,
+    isCurrentLocation: boolean,
     isHovered: boolean,
     isDeleteHover: boolean,
+    varietySublabel?: string,
     sprites?: SpriteRegistry,
   ): void {
     const spec = NODE_SPECS[node.kind];
-    const border = isDeleteHover ? '#DC2626' : '#222428';
+    const border = isDeleteHover ? '#DC2626' : isCurrentLocation ? '#0F766E' : '#222428';
     const isHighlighted = isEdgeStart || isNodeSelected;
-    const r = isHovered || isHighlighted ? 18 : 16;
+    const r = isHovered || isHighlighted || node.fixed ? 18 : 16;
 
     ctx.save();
 
-    if (isEdgeStart || isNodeSelected) {
-      ctx.strokeStyle = isEdgeStart ? '#2563EB' : '#10B981';
+    if (isEdgeStart || isNodeSelected || isCurrentLocation) {
+      ctx.strokeStyle = isEdgeStart ? '#2563EB' : isNodeSelected ? '#10B981' : '#0F766E';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(center.x, center.y, r + 6, 0, Math.PI * 2);
@@ -481,13 +514,15 @@ export class GameRenderer {
 
     if (sprites) {
       const nodeSpriteId: SpriteId =
-        node.kind === 'source'
-          ? 'node_farm'
-          : node.kind === 'dryer'
-            ? 'node_dryer'
-            : node.kind === 'packer'
-              ? 'node_packer'
-              : 'node_post_market';
+        node.environmentKind === 'town'
+          ? 'node_house'
+          : node.kind === 'source'
+            ? 'node_farm'
+            : node.kind === 'dryer'
+              ? 'node_dryer'
+              : node.kind === 'packer'
+                ? 'node_packer'
+                : 'node_post_market';
       const iconSize = r * 1.25;
       sprites.drawSprite(
         ctx,
@@ -499,8 +534,20 @@ export class GameRenderer {
       );
     }
 
-    // Indicador compacto recto de mejoras interiores del nodo
-    if (node.qualityLevel > 0 || node.capacityLevel > 0) {
+    if (isCurrentLocation) {
+      const badge = 'AQUÍ';
+      ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const bw = ctx.measureText(badge).width + 8;
+      const bx = center.x - bw * 0.5;
+      const by = center.y - r - 20;
+      ctx.fillStyle = '#0F766E';
+      ctx.fillRect(bx, by, bw, 14);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badge, center.x, by + 7.5);
+    } else if (node.qualityLevel > 0 || node.capacityLevel > 0) {
+      // Indicador compacto recto de mejoras interiores del nodo
       const lvlText =
         node.kind === 'market'
           ? `Nv.${node.qualityLevel}`
@@ -523,6 +570,19 @@ export class GameRenderer {
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#222428';
     ctx.fillText(node.label, center.x, center.y + r + 5);
+
+    if (varietySublabel) {
+      ctx.font = '600 9px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#4B5563';
+      ctx.fillText(varietySublabel, center.x, center.y + r + 18);
+    }
+
+    if (isHovered && !isDeleteHover) {
+      ctx.font = '600 9px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#0F766E';
+      const hintOffsetY = varietySublabel ? r + 30 : r + 18;
+      ctx.fillText('[E] / Doble clic: Entrar', center.x, center.y + hintOffsetY);
+    }
 
     ctx.restore();
   }

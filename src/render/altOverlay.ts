@@ -1,4 +1,5 @@
 import type { EdgeId } from '../core/graph';
+import { getEffectiveEdgeCapacity } from '../simulation/engine';
 import type { GameState } from '../simulation/state';
 import { tileCenterPx } from '../simulation/map';
 import type { EdgeCurve } from './geometry';
@@ -57,13 +58,14 @@ export function renderAltOverlay(
     if (!curve) continue;
 
     const flow = analysis.edgeFlows.get(edge.id) ?? 0;
+    const cap = getEffectiveEdgeCapacity(state, edge);
     const isCut = analysis.minCutEdgeIds.has(edge.id);
     const isDijkstra = analysis.shortestPathEdgeIds.has(edge.id);
 
     const flowStr = Number.isInteger(flow) ? String(flow) : flow.toFixed(1);
     const text = isCut
-      ? `w=${edge.weight} · ${flowStr}/${edge.capacity} · CORTE`
-      : `w=${edge.weight} · ${flowStr}/${edge.capacity}`;
+      ? `w=${edge.weight} · ${flowStr}/${cap} · CORTE`
+      : `w=${edge.weight} · ${flowStr}/${cap}`;
 
     const metrics = ctx.measureText(text);
     const padX = 6;
@@ -86,6 +88,7 @@ export function renderAltOverlay(
   if (analysis.hasSourceAndMarket) {
     ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     for (const node of state.nodes) {
+      if (!node.discovered) continue;
       const center = tileCenterPx(node.col, node.row, map.tileSize);
       const inS = analysis.minCutS.has(node.id);
       const badge = inS ? 'S*' : 'T*';

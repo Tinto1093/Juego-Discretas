@@ -3,8 +3,11 @@ import { isRestaurantUnlocked } from '../simulation/engine';
 import type { GameState } from '../simulation/state';
 import {
   TOWN_BUILDINGS,
+  TOWN_EMPTY_BUILDINGS,
+  TOWN_EXIT_GATES,
   TOWN_MAP,
   TOWN_NPCS,
+  TOWN_SIGNS,
   getNearbyTownInteraction,
 } from '../simulation/town';
 import type { SpriteRegistry } from './spriteRegistry';
@@ -79,6 +82,8 @@ export class TownRenderer {
           const waveOffset = Math.sin(elapsedSec * 2.5 + col + row) * 2;
           ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
           ctx.fillRect(x + 10 + waveOffset, y + 16, 14, 2);
+        } else if (tile === 'fountain') {
+          sprites.drawSprite(ctx, 'tile_path', x, y, ts, ts);
         } else if (tile === 'tree') {
           sprites.drawSprite(ctx, 'tile_grass', x, y, ts, ts);
           sprites.drawSprite(ctx, 'tile_forest', x, y, ts, ts);
@@ -96,11 +101,86 @@ export class TownRenderer {
           ctx.fillRect(x + 10, y + 4, ts - 20, 10);
           ctx.fillStyle = '#F59E0B';
           ctx.fillRect(x + 14, y + 6, ts - 28, 4);
+        } else if (tile === 'exit_gate') {
+          sprites.drawSprite(ctx, 'tile_path', x, y, ts, ts);
+          ctx.fillStyle = 'rgba(15, 118, 110, 0.85)';
+          ctx.fillRect(x + 3, y + 3, ts - 6, ts - 6);
+          ctx.strokeStyle = '#FACC15';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 3, y + 3, ts - 6, ts - 6);
         }
       }
     }
 
-    // 2. Buildings (sin letreros permanentes para mantener mapa limpio)
+    // Puente de salida de camiones de correo sobre el río (cols 35..38, rows 15..17)
+    ctx.save();
+    ctx.fillStyle = '#92400E';
+    ctx.fillRect(35 * ts, 15 * ts, 4 * ts, 5);
+    ctx.fillRect(35 * ts, 18 * ts - 5, 4 * ts, 5);
+    // Camión grande de correo saliendo hacia el este sobre el puente
+    const truckX = 35.1 * ts + ((elapsedSec * 24) % (2.6 * ts));
+    const truckY = 16 * ts + 4;
+    // Sombra
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.fillRect(truckX + 2, truckY + 34, 72, 6);
+    // Caja de carga grande
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(truckX, truckY, 50, 32);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(truckX, truckY, 50, 32);
+    // Franja postal azul y amarilla
+    ctx.fillStyle = '#2563EB';
+    ctx.fillRect(truckX + 2, truckY + 13, 46, 6);
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(truckX + 2, truckY + 19, 46, 3);
+    // Cabina delantera
+    ctx.fillStyle = '#1D4ED8';
+    ctx.fillRect(truckX + 50, truckY + 6, 22, 26);
+    ctx.strokeRect(truckX + 50, truckY + 6, 22, 26);
+    // Parabrisas y faro
+    ctx.fillStyle = '#93C5FD';
+    ctx.fillRect(truckX + 56, truckY + 9, 13, 12);
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(truckX + 70, truckY + 24, 3, 5);
+    // Ruedas grandes
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(truckX + 7, truckY + 30, 11, 7);
+    ctx.fillRect(truckX + 31, truckY + 30, 11, 7);
+    ctx.fillRect(truckX + 55, truckY + 30, 11, 7);
+    ctx.restore();
+
+    // Fuente 3x3 alineada en Plaza Central (cols 18..20, rows 15..17)
+    sprites.drawSprite(ctx, 'prop_fountain', 18 * ts, 15 * ts, 3 * ts, 3 * ts, {
+      frame: Math.floor(elapsedSec * 4) % 2,
+    });
+
+    // Etiqueta direccional sobre la salida Sur al Mapa de Red
+    ctx.save();
+    ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const gate of TOWN_EXIT_GATES) {
+      const avgCol = gate.cols.reduce((a, b) => a + b, 0) / gate.cols.length;
+      const avgRow = gate.rows.reduce((a, b) => a + b, 0) / gate.rows.length;
+      const gx = (avgCol + 0.5) * ts;
+      const gy = (avgRow + 0.5) * ts;
+      ctx.fillStyle = '#FEF08A';
+      ctx.fillText(gate.label, gx, gy);
+    }
+    ctx.restore();
+
+    // 2. Buildings (funcionales + vacíos/decorativos)
+    for (const eb of TOWN_EMPTY_BUILDINGS) {
+      const bx = eb.col * ts;
+      const by = eb.row * ts;
+      const bw = eb.width * ts;
+      const bh = eb.height * ts;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+      ctx.fillRect(bx + 6, by + 10, bw - 8, bh - 4);
+      sprites.drawSprite(ctx, eb.spriteId, bx, by, bw, bh, { alpha: 0.92 });
+    }
+
     const restaurantOpen = isRestaurantUnlocked(state);
     for (const b of TOWN_BUILDINGS) {
       const bx = b.col * ts;
@@ -124,6 +204,11 @@ export class TownRenderer {
       this.drawMailbox(ctx, mb.col * ts, mb.row * ts, ts, mb.heat, mb.lockedCycles > 0);
     }
 
+    // 2c. Wooden signposts (overlay-only)
+    for (const sign of TOWN_SIGNS) {
+      this.drawSignpost(ctx, sign.col * ts, sign.row * ts, ts);
+    }
+
     // 3. NPCs (sin carteles permanentes)
     for (const npc of TOWN_NPCS) {
       const nx = npc.col * ts;
@@ -138,9 +223,7 @@ export class TownRenderer {
       });
 
       // Punto contextual discreto
-      if (npc.id === 'pollito' && state.town.rawMushrooms === 0) {
-        this.drawAlertDot(ctx, nx + ts - 10, ny + 6, '#10B981');
-      } else if (npc.id === 'carlitos' && state.town.rawMushrooms > 0) {
+      if (npc.id === 'carlitos' && state.town.rawMushrooms > 0) {
         this.drawAlertDot(ctx, nx + ts - 10, ny + 6, '#F59E0B');
       }
     }
@@ -166,11 +249,16 @@ export class TownRenderer {
       },
     );
 
-    // 5. Floating [E] interaction prompt
+    // 5. Floating [E] interaction prompt + subtle inspect tile highlight
     const nearby = getNearbyTownInteraction(state);
     if (nearby) {
-      const ix = (nearby.col + 0.5) * ts;
-      const iy = nearby.row * ts - 16 + Math.sin(elapsedSec * 4) * 2;
+      if (nearby.kind === 'inspect') {
+        this.drawInspectHighlight(ctx, nearby.col * ts, nearby.row * ts, ts);
+      }
+      const rawIx = (nearby.col + 0.5) * ts;
+      const rawIy = nearby.row * ts - 16 + Math.sin(elapsedSec * 4) * 2;
+      const ix = Math.max(88, Math.min(worldW - 88, rawIx));
+      const iy = nearby.row <= 0 ? ts + 30 : Math.max(30, rawIy);
       this.drawInteractionPrompt(ctx, ix, iy, nearby.label);
     }
 
@@ -268,6 +356,52 @@ export class TownRenderer {
       ctx.fillRect(cx + 12, y + 8, 1, 3);
       ctx.fillRect(cx + 12, y + 12, 1, 1);
     }
+  }
+
+  private drawSignpost(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    ts: number,
+  ): void {
+    const cx = Math.round(x + ts / 2);
+    // Ground shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.fillRect(cx - 7, y + ts - 11, 14, 4);
+    // Wooden post
+    ctx.fillStyle = '#57321A';
+    ctx.fillRect(cx - 2, y + 24, 4, ts - 34);
+    ctx.fillStyle = '#78350F';
+    ctx.fillRect(cx - 1, y + 24, 2, ts - 35);
+    // Wooden board
+    ctx.fillStyle = '#78350F';
+    ctx.fillRect(cx - 12, y + 10, 24, 15);
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(cx - 10, y + 12, 20, 11);
+    ctx.fillStyle = '#FDE68A';
+    ctx.fillRect(cx - 9, y + 13, 18, 9);
+    // Text lines & nails
+    ctx.fillStyle = '#57321A';
+    ctx.fillRect(cx - 7, y + 15, 11, 2);
+    ctx.fillRect(cx - 7, y + 19, 14, 2);
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(cx - 9, y + 13, 1, 1);
+    ctx.fillRect(cx + 8, y + 13, 1, 1);
+  }
+
+  private drawInspectHighlight(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    ts: number,
+  ): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.fillRect(x + 2, y + 2, ts - 4, ts - 4);
+    ctx.strokeStyle = '#10B981';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 2, y + 2, ts - 4, ts - 4);
+    ctx.restore();
   }
 
   private drawAlertDot(
