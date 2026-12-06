@@ -1,6 +1,8 @@
 // Comprueba en el código los resultados de docs/modelo.md.
 import { describe, expect, it } from 'vitest';
-import { Graph, runEdmondsKarp, runKruskalMST } from '../../src/core/graph';
+import { Graph, runEdmondsKarp, runKruskalMST, validateDag } from '../../src/core/graph';
+import { LOGISTICS_DAG_NODES } from '../../src/simulation/logisticsTree';
+import { WEB_DAG_NODES } from '../../src/simulation/webTree';
 import { computeMilestoneDemand, NODE_SPECS, type NodeKind } from '../../src/simulation/constants';
 import { isValidStageLink } from '../../src/simulation/engine';
 import { computeEdgeMetrics, createValleyMap } from '../../src/simulation/map';
@@ -138,6 +140,18 @@ describe('Proposición 5: la red construida pesa al menos lo que el MST', () => 
       let tree = 0;
       for (let i = 1; i < cells.length; i++) tree += w(Math.floor(rand() * i), i);
       expect(tree).toBeGreaterThanOrEqual(mst - 1e-9);
+    }
+  });
+});
+
+describe('Proposición 6: los dos árboles de progresión son DAG', () => {
+  it('el árbol web (18) y el de logística (15) son acíclicos y sin prerrequisitos faltantes', () => {
+    expect(WEB_DAG_NODES).toHaveLength(18);
+    expect(LOGISTICS_DAG_NODES).toHaveLength(15);
+    for (const tree of [WEB_DAG_NODES, LOGISTICS_DAG_NODES]) {
+      const res = validateDag(tree);
+      expect(res.isDag).toBe(true);
+      expect(res.topoOrder).toHaveLength(tree.length);
     }
   });
 });

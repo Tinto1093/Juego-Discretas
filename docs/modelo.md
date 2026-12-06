@@ -5,16 +5,17 @@ Grupo: Jesús David Cáceres Fonseca, Luis Alejandro Cáceres Olejua, Sebastián
 **Bloque eje: Teoría de Grafos y Árboles.**
 
 > Este documento describe el modelo **tal como está implementado** en `src/core/graph/` y
-> `src/simulation/` (Fase 1, Hito 1 · Valle). Cada definición indica el archivo y la función que
-> la implementa. Lo que todavía no está en el código se marca como *pendiente*.
+> `src/simulation/` (commit `0648301` del 6-12-2026: fases 1 a 4). Cada definición indica el archivo y la
+> función que la implementa. Lo que todavía no está en el código se marca como *pendiente*.
 
 ---
 
 ## 1. Descripción del juego
 
-El jugador monta una red logística que lleva hongos desde los bosques (fuentes) hasta los mercados.
-Coloca nodos (bosque, secadero, empaque, mercado) sobre un mapa de terrenos y traza a mano senderos
-dirigidos entre ellos. **El jugador construye y la matemática evalúa**: cada ciclo de 2.5 s el juego
+El jugador monta una red logística que lleva hongos desde las fincas proveedoras (fuentes) hasta el
+mercado de Pueblo Capicúa. Las fincas están fijas en el mapa y se descubren al avanzar de hito; el
+jugador coloca secaderos y empaques y traza a mano rutas dirigidas (senderos, carreteras, puentes,
+drones) entre los nodos. **El jugador construye y la matemática evalúa**: cada ciclo de 2.5 s el juego
 calcula sobre el grafo construido cuántas unidades llegan (flujo máximo), cuál es el cuello de botella
 (corte mínimo), cuánto cuesta el envío (camino mínimo) y qué tan eficiente es la infraestructura
 (árbol de expansión mínima). Sin esos cálculos el juego no puede avanzar: las ventas, el dinero y el
@@ -25,16 +26,18 @@ paso de hito salen de ellos.
 ## 2. Definiciones formales
 
 ### 2.1 Mapa y pesos de terreno
-El mapa es una cuadrícula $M = \{0,\dots,23\} \times \{0,\dots,14\}$. Cada celda tiene un terreno
-$\tau(x) \in \mathcal{T} = \{\text{carretera}, \text{pradera}, \text{bosque}, \text{pantano}, \text{montaña}\}$
+El mapa es una cuadrícula $M = \{0,\dots,59\} \times \{0,\dots,37\}$. Cada celda tiene un terreno
+$\tau(x) \in \mathcal{T} = \{\text{carretera}, \text{pradera}, \text{desierto}, \text{bosque}, \text{pantano}, \text{montaña}\}$
 con peso
-$$\omega(\text{carretera})=0.5,\ \omega(\text{pradera})=1,\ \omega(\text{bosque})=2,\ \omega(\text{pantano})=4,\ \omega(\text{montaña})=6.$$
+$$\omega(\text{carretera})=0.5,\ \omega(\text{pradera})=1,\ \omega(\text{desierto})=1.5,\ \omega(\text{bosque})=2,\ \omega(\text{pantano})=4,\ \omega(\text{montaña})=6.$$
 *Código:* `TERRAIN_WEIGHTS` en `src/core/graph/types.ts`; mapa en `createValleyMap()` (`src/simulation/map.ts`).
 
 ### 2.2 Tipos de nodo y etapas
-Cada nodo tiene un tipo $\kappa(v) \in K = \{s, \text{SEC}, \text{EMP}, t\}$ (bosque, secadero, empaque,
-mercado) y una **etapa** $\sigma : K \to \{0,1,2,3\}$ con
+Cada nodo tiene un tipo $\kappa(v) \in K = \{s, \text{SEC}, \text{EMP}, t\}$ (finca proveedora, secadero,
+empaque, mercado) y una **etapa** $\sigma : K \to \{0,1,2,3\}$ con
 $\sigma(s)=0,\ \sigma(\text{SEC})=1,\ \sigma(\text{EMP})=2,\ \sigma(t)=3$.
+Hay 5 fincas fijas, una por bioma, que se descubren por hito (`ZONE_PRODUCER_DEFS`), y un único mercado,
+Pueblo Capicúa (`TOWN_NODE_ID`). El jugador solo coloca secaderos y empaques (`canPlaceNode()`).
 *Código:* `NODE_SPECS[...].stage` en `src/simulation/constants.ts`.
 
 ### 2.3 Relación de conexión válida
@@ -49,8 +52,8 @@ pero $(s,\text{EMP}) \notin R$.)
 La red construida es un **multigrafo dirigido ponderado y capacitado**
 $$G = (V, E, \text{orig}, \text{dest}, w, c)$$
 donde
-- $V$ es el conjunto finito de nodos colocados; cada $v$ ocupa una celda $p(v) \in M$ distinta;
-- $E$ es el conjunto finito de aristas (senderos) y $\text{orig}, \text{dest} : E \to V$;
+- $V$ es el conjunto finito de nodos **descubiertos** (las fincas aún ocultas no cuentan); cada $v$ ocupa una celda $p(v) \in M$ distinta;
+- $E$ es el conjunto finito de aristas (rutas) entre nodos de $V$ y $\text{orig}, \text{dest} : E \to V$; cada arista tiene un tipo $k(e) \in \{\text{sendero}, \text{carretera}, \text{puente}, \text{dron}\}$;
 - se permiten aristas paralelas (hasta 4 por par ordenado), pero no lazos;
 - $w : E \to \mathbb{R}_{>0}$ es el **peso** (tiempo/costo de recorrido);
 - $c : E \to \mathbb{Z}_{\ge 0}$ es la **capacidad** (unidades por ciclo).
@@ -60,15 +63,27 @@ $$(\kappa(\text{orig}(e)),\ \kappa(\text{dest}(e))) \in R.$$
 *Código:* clase `Graph` (`src/core/graph/Graph.ts`) rechaza lazos, pesos $\le 0$ y capacidades $< 0$;
 `canPlaceEdge()` exige la regla de $R$ y el máximo de paralelas.
 
-**Peso de una arista.** Si $e$ va de $p(u)$ a $p(v)$ y $L = \lVert p(v) - p(u) \rVert$, se divide el
-segmento en $n = \max(8, \lceil 4L \rceil)$ tramos y se muestrea el terreno en el punto medio $x_i$ de cada uno:
-$$w(e) = \max\!\Big(0.5,\ \tfrac{L}{n}\sum_{i=1}^{n} \omega(\tau(x_i))\Big)\quad\text{(redondeado a 0.1)}.$$
-*Código:* `computeEdgeMetrics()` en `src/simulation/map.ts`.
+**Peso de una arista.** Si $e$ une $p(u)$ y $p(v)$ y $L = \lVert p(v) - p(u) \rVert$, se divide el
+segmento en $n = \max(8, \lceil 4L \rceil)$ tramos y se muestrea el terreno en el punto medio $x_i$ de cada uno
+(el segmento se recorre siempre en el mismo orden, así que el muestreo no depende del sentido). El peso
+base es
+$$\tilde w(e) = \begin{cases}\tfrac{L}{n}\sum_{i=1}^{n} \omega(\tau(x_i)) & \text{sendero o puente,}\\ 0.5\,L & \text{carretera o dron,}\end{cases}$$
+y el peso es $w(e) = \max\big(0.5,\ \varphi(u)\,\tilde w(e)\big)$ redondeado a 0.1, donde $\varphi(u)$ es el
+factor de transporte del hongo si $u$ es una finca (pradera $0.85$, bosque $1$, desierto $1.15$, pantano
+$1.45$, montaña $1.75$) y $\varphi(u)=1$ si no.
+*Código:* `computeEdgeMetrics()` en `src/simulation/map.ts`, `MUSHROOM_SPECS` en `constants.ts`.
 
-**Capacidad de una arista.** Un sendero tiene $c(e) = 10 + b_{\text{web}} + 5\,\ell(\text{orig}(e))$,
-donde $b_{\text{web}} \in \mathbb{Z}_{\ge 0}$ es el bono del árbol web y $\ell(u) \in \{0,1,2,3\}$ el nivel de
-capacidad del nodo de salida. Todas las capacidades son enteras.
-*Código:* `placeEdge()`, `upgradeNodeInInterior()`, `unlockWebUpgrade()` en `src/simulation/engine.ts`.
+**Capacidad de una arista.** Al construirla se guarda $c_0(e) = c_k + 5\,\ell(\text{orig}(e))$, con
+$c_{\text{sendero}}=10$, $c_{\text{carretera}}=25$, $c_{\text{puente}}=15$, $c_{\text{dron}}=20$ y
+$\ell(u)\in\{0,1,2,3\}$ el nivel de capacidad del nodo de salida. Al evaluar la red se usa
+$$\bar c(e) = c_0(e) + \beta(\text{orig}(e)) + b,$$
+donde $\beta(u)\in\{0,2,4\}$ es el bono de bioma (finca en bosque $+2$, secadero en desierto $+4$, empaque en
+pradera $+2$) y $b \in \mathbb{Z}_{\ge0}$ la suma de los bonos de capacidad comprados en los dos árboles.
+Cada ruta tiene además una **durabilidad** $d(e)\in[0,100]$ que se desgasta al transportar, y
+$$c(e) = \begin{cases} 0 & d(e) = 0,\\ \max\big(1,\ \lfloor \bar c(e)\, d(e)/50 \rfloor\big) & 0 < d(e) < 30,\\ \bar c(e) & d(e) \ge 30.\end{cases}$$
+Todas las capacidades son enteras y no negativas.
+*Código:* `placeEdge()`, `upgradeEdge()`, `getEffectiveEdgeCapacity()` en `src/simulation/engine.ts`;
+`getBiomeBonusForNode()` en `map.ts`.
 
 ### 2.5 Red de flujo con superfuente y supersumidero
 Sean $S_0 = \{v : \kappa(v)=s\}$ y $T_0 = \{v : \kappa(v)=t\}$. Se forma
@@ -92,14 +107,16 @@ Su capacidad es $c(S,T) = \sum_{e:\ \text{orig}(e)\in S,\ \text{dest}(e)\in T} c
 | $\delta(s,t)$ | $\min$ sobre $u\in S_0$, $v \in T_0$ del peso mínimo de un camino dirigido $u \leadsto v$ | Dijkstra | `runDijkstra()` |
 | $\lvert f^*\rvert$ | valor máximo de un flujo factible en $G^+$ | Edmonds-Karp | `runEdmondsKarp()` |
 | $(S^*,T^*)$ | nodos alcanzables desde $\hat s$ en la red residual final | BFS final de Edmonds-Karp | `minCutS`, `minCutT` |
-| $w(\text{MST})$ | peso de un árbol de expansión mínima del grafo completo sobre $V$ con pesos de sendero | Kruskal | `runKruskalMST()` |
+| $w(\text{MST})$ | peso de un árbol de expansión mínima del grafo completo $K_V$ con pesos de sendero sin factor ($\varphi=1$) | Kruskal | `runKruskalMST()` |
 | $\text{Ef}$ | $\min\big(100,\ 100\cdot w(\text{MST}) / \sum_{e\in E} w(e)\big)$ si la proyección no dirigida de $G$ es conexa | Kruskal | `evaluateNetwork()`, paso 3 |
 
-### 2.7 Árbol web de Carlitos (DAG)
-Es un grafo dirigido $W = (U, P)$ con 19 mejoras $U$ en 4 ramas y $(a,b) \in P$ si $a$ es prerrequisito de $b$.
-El conjunto de mejoras compradas es $A \subseteq U$.
-*Código:* `WEB_DAG_NODES` (`src/simulation/webTree.ts`), `validateDag()` (algoritmo de Kahn) y
-`canUnlockDagNode()` (`src/core/graph/dag.ts`).
+### 2.7 Árboles de progresión (DAG)
+Hay dos grafos dirigidos de mejoras, $W_{\text{web}} = (U_{\text{web}}, P_{\text{web}})$ (árbol web de Carlitos:
+18 mejoras en 3 ramas) y $W_{\text{log}} = (U_{\text{log}}, P_{\text{log}})$ (Logística: 15 mejoras en 3 ramas),
+con $(a,b) \in P$ si $a$ es prerrequisito de $b$. Los conjuntos de mejoras compradas son
+$A_{\text{web}} \subseteq U_{\text{web}}$ y $A_{\text{log}} \subseteq U_{\text{log}}$.
+*Código:* `WEB_DAG_NODES` (`src/simulation/webTree.ts`), `LOGISTICS_DAG_NODES` (`logisticsTree.ts`),
+`validateDag()` (algoritmo de Kahn) y `canUnlockDagNode()` (`src/core/graph/dag.ts`).
 
 ### 2.8 Demanda por hito
 $$D_1 = 20, \qquad D_n = 2D_{n-1} + 10 \quad (n \ge 2).$$
@@ -109,27 +126,31 @@ $$D_1 = 20, \qquad D_n = 2D_{n-1} + 10 \quad (n \ge 2).$$
 
 ## 3. Reglas del juego como propiedades del modelo
 
-1. **Conexión válida.** Una arista $u \to v$ se puede construir si y solo si $(\kappa(u),\kappa(v)) \in R$,
-   $u \ne v$, hay menos de 4 aristas $u\to v$ y el presupuesto cubre $\max(10, \text{round}(10\,w(e)))$.
+1. **Conexión válida.** Una arista $u \to v$ de tipo $k$ se puede construir si y solo si
+   $(\kappa(u),\kappa(v)) \in R$, $u \ne v$, hay menos de 4 aristas $u\to v$ y el presupuesto cubre
+   $\max(m_k, \text{round}(p_k\,w(e)))$ (sendero: $m=10, p=10$; carretera: $20, 16$; puente: $30, 22$; dron: $45, 28$).
 2. **Red conectada.** El juego vende solo si $\delta(s,t) < \infty$, es decir, si existe un camino dirigido
-   de algún bosque a algún mercado.
+   de alguna finca descubierta al mercado.
 3. **Unidades entregadas por ciclo.** En el hito $n$, con bono de demanda $b_D$:
    $$u = \min\big(D_n + b_D,\ \lfloor |f^*| \rfloor\big)$$
    si la red está conectada, y $u = 0$ si no. *(`advanceSimulation()`)*
 4. **Costo de envío.** Penalización por unidad $\min(12,\ 0.45\,\delta(s,t))\cdot(1-d)$, con $d$ el
-   descuento web. Rutas más cortas dan más margen.
+   descuento comprado. Rutas más cortas dan más margen. Además, cada ruta con flujo positivo cobra un
+   peaje fijo por ciclo (2 por cada cambio de bioma que cruza, más 2 si es carretera o 3 si es puente; los drones no pagan peaje).
 5. **Cuello de botella.** Las aristas que cruzan de $S^*$ a $T^*$ se dibujan en rojo en la capa *Alt*:
    son las que limitan $u$.
 6. **Paso de hito.** El hito se completa cuando $u \ge D_n + b_D$ durante 3 ciclos seguidos.
-7. **Mejoras web.** Una mejora $b$ se puede comprar si y solo si $b \notin A$, todo prerrequisito de $b$
-   está en $A$ y alcanza el dinero.
+7. **Mejoras.** En cada árbol, una mejora $b$ se puede comprar si y solo si $b \notin A$, todo
+   prerrequisito de $b$ (en ese mismo árbol) está en $A$ y alcanza el dinero.
+8. **Desgaste.** Cada ciclo, las rutas con flujo pierden durabilidad según los biomas que cruzan (los drones
+   no se desgastan); con $d(e)<30$ su capacidad baja como en la sección 2.4, y repararlas la devuelve.
 
 ---
 
 ## 4. Resultados y demostraciones
 
 ### Proposición 1 (todo producto se seca y se empaca)
-*Todo camino dirigido en $G$ de un bosque a un mercado pasa por al menos un secadero y, después, por al
+*Todo camino dirigido en $G$ de una finca al mercado pasa por al menos un secadero y, después, por al
 menos un empaque.*
 
 **Demostración.** Sea $v_0 v_1 \cdots v_k$ un camino con $\kappa(v_0)=s$ y $\kappa(v_k)=t$. Por la
@@ -169,9 +190,9 @@ vuelven, $|f| \le c(S,T)$. $\blacksquare$
 *Supongamos $\sum_{e\in E} c(e) < C_\infty$. Cuando Edmonds-Karp termina con el flujo $f^*$ y la partición
 $(S^*,T^*)$, se cumple:*
 1. $|f^*| = c(S^*,T^*)$, y por el Lema 3, $f^*$ es máximo y $(S^*,T^*)$ es un corte de capacidad mínima;
-2. *todos los bosques están en $S^*$ y todos los mercados en $T^*$, así que las aristas de corte son
-   senderos reales del jugador (nunca las virtuales de $\hat s$ o $\hat t$);*
-3. **(propia, sobre el juego)** *si se aumenta la capacidad de cualquier conjunto de senderos que **no**
+2. *todas las fincas están en $S^*$ y el mercado en $T^*$, así que las aristas de corte son
+   rutas reales del jugador (nunca las virtuales de $\hat s$ o $\hat t$);*
+3. **(propia, sobre el juego)** *si se aumenta la capacidad de cualquier conjunto de rutas que **no**
    van de $S^*$ a $T^*$, el flujo máximo no cambia. En particular, mejorar la capacidad de un nodo $u$
    (que suma 5 a todas sus aristas de salida) no aumenta las ventas si ninguna arista de salida de $u$
    cruza de $S^*$ a $T^*$.*
@@ -185,8 +206,8 @@ $(S^*,T^*)$, se cumple:*
    sería alcanzable, contradicción; luego $f^*(e)=0$. Reemplazando en la igualdad del Lema 3,
    $|f^*| = c(S^*,T^*)$. Para cualquier otro flujo $f$ y corte $(S,T)$:
    $|f| \le c(S^*,T^*) = |f^*| \le c(S,T)$.
-2. Tomemos el corte $S = \{\hat s\}\cup S_0$. A los bosques no entra ninguna arista (ningún par de $R$
-   termina en $s$), así que las únicas aristas que cruzan de $S$ a $T$ son senderos que salen de bosques, y
+2. Tomemos el corte $S = \{\hat s\}\cup S_0$. A las fincas no entra ninguna arista (ningún par de $R$
+   termina en $s$), así que las únicas aristas que cruzan de $S$ a $T$ son rutas que salen de fincas, y
    por el Lema 3, $|f^*| \le \sum_{e\in E} c(e) < C_\infty$. Como todo flujo es no negativo y por conservación
    cada arista virtual lleva a lo sumo $|f^*|$, se tiene $f^*(\hat s v) < C_\infty$ para $v \in S_0$: el arco
    residual $\hat s\to v$ es positivo y $v\in S^*$. Si un mercado $v\in T_0$ estuviera en $S^*$, como
@@ -198,37 +219,48 @@ $(S^*,T^*)$, se cumple:*
    $|f'^*| \le c'(S^*,T^*) = c(S^*,T^*) = |f^*|$. Luego $|f'^*| = |f^*|$, y por la regla 3 las unidades
    entregadas $u$ no cambian. $\blacksquare$
 
+   Esto cubre todas las formas de subir capacidad que tiene el juego: mejorar la capacidad de un nodo,
+   convertir un sendero en carretera, reparar una ruta desgastada o construir rutas nuevas que no vayan
+   de $S^*$ a $T^*$ (una arista nueva de capacidad $c'$ equivale a subir de $0$ a $c'$ una arista que no cruza).
+
 **Qué garantiza en el juego:** la capa *Alt* no es decorativa. Las aristas rojas son exactamente donde
 vale la pena invertir: gastar en cualquier otra parte de la red no sube las ventas. Y para pasar el hito
 $n$ hace falta $c(S^*,T^*) \ge D_n + b_D$ (Lema 3), así que la Proposición 2 dice cuánto debe crecer el
 cuello de botella de un hito al siguiente. *(La hipótesis $\sum c(e) < 10^6$ se cumple de sobra: cada
-sendero tiene capacidad a lo sumo $10+12+15=37$.)*
+ruta tiene capacidad a lo sumo $25+15+4+21=65$, así que harían falta más de 15 000 rutas.)*
 
-### Proposición 5 (la eficiencia de infraestructura nunca pasa de 100 %)
-*En el Hito 1 (solo senderos), si la proyección no dirigida de $G$ es conexa, entonces
-$\sum_{e\in E} w(e) \ge w(\text{MST})$, con igualdad si y solo si las aristas de $G$ forman un árbol de
-expansión mínima. Por lo tanto la razón $w(\text{MST})/\sum w(e)$ es a lo sumo 1, y vale 1 exactamente cuando el jugador construyó un MST (el juego la muestra redondeada como porcentaje).*
+### Proposición 5 (cuándo la eficiencia de infraestructura no pasa de 100 %)
+Para $u,v \in V$ sea $w_T(u,v)$ el peso de un sendero entre $u$ y $v$ sin factor de transporte (el peso de
+$\{u,v\}$ en $K_V$). *Si la proyección no dirigida de $G$ es conexa y toda arista $e$ entre $u$ y $v$ cumple
+$w(e) \ge w_T(u,v)$, entonces $\sum_{e\in E} w(e) \ge w(\text{MST})$, con igualdad si y solo si las aristas de
+$G$ forman un árbol de expansión mínima de $K_V$. Así la razón $w(\text{MST})/\sum w(e)$ es a lo sumo 1, y
+vale 1 exactamente cuando el jugador construyó un MST (el juego la muestra redondeada como porcentaje).*
 
-**Demostración.** Toda arista de $G$ entre $u$ y $v$ tiene el mismo peso que la arista $\{u,v\}$ del grafo
-completo $K_V$, porque ambas se calculan con `computeEdgeMetrics()` sobre el mismo segmento (los puntos de muestreo $t_i=(i+\frac12)/n$ son simétricos, así que el sentido no importa). Como la
-proyección de $G$ es conexa, contiene un árbol de expansión $T$, que es también árbol de expansión de
-$K_V$; luego $\sum_{e\in E} w(e) \ge w(T) \ge w(\text{MST})$. Si $G$ tiene más de $|V|-1$ aristas, las que no
-están en $T$ tienen peso $>0$ y la primera desigualdad es estricta; si tiene exactamente $|V|-1$, $G$ es
-el propio $T$ y la igualdad total ocurre si y solo si $w(T) = w(\text{MST})$. $\blacksquare$
+La hipótesis se cumple para todo sendero o puente que no salga de la finca de pradera: usan los mismos
+pesos de terreno que $w_T$ y su factor es $\varphi\ge1$ (y redondear o tomar $\max(0.5,\cdot)$ no cambia el
+orden).
 
-*Limitación:* en el Hito 2 las carreteras usan peso $0.5$ por unidad de longitud, así que una red con
-carreteras puede pesar menos que el MST de senderos. Por eso el código conserva el $\min(100,\cdot)$.
+**Demostración.** Como la proyección de $G$ es conexa, contiene un árbol de expansión $T$; reemplazando
+cada arista de $T$ por la arista correspondiente de $K_V$ obtenemos un árbol de expansión $T'$ de $K_V$ con
+$w(T') \le w(T)$ por la hipótesis. Luego $\sum_{e\in E} w(e) \ge w(T) \ge w(T') \ge w(\text{MST})$. Si $G$ tiene más
+de $|V|-1$ aristas, las que no están en $T$ tienen peso $>0$ y la primera desigualdad es estricta; si tiene
+exactamente $|V|-1$, $G$ es el propio $T$, y la igualdad total exige $w(T)=w(T')=w(\text{MST})$. $\blacksquare$
+
+*Limitación:* las carreteras y los drones pesan $0.5$ por unidad de longitud y la finca de pradera tiene
+$\varphi = 0.85$, así que con ellos la red puede pesar menos que el MST de senderos. Por eso el código
+conserva el $\min(100,\cdot)$: en ese caso la eficiencia mide "qué tanto mejor que un MST de senderos".
 
 ### Proposición 6 (las mejoras compradas siempre respetan los prerrequisitos)
-*En todo momento de la partida, si $b\in A$ y $(a,b)\in P$, entonces $a\in A$.*
+*En todo momento de la partida y en cada uno de los dos árboles, si $b\in A$ y $(a,b)\in P$, entonces $a\in A$.*
 
 **Demostración (inducción sobre el número de compras $k$).** Con $k=0$, $A=\varnothing$ y no hay nada que
 probar. Supongamos que vale tras $k$ compras y que la compra $k+1$ agrega $b$. Por la regla 7, todo
 prerrequisito de $b$ ya está en $A$; para los elementos que ya estaban vale la hipótesis de inducción, y
 nunca se quitan elementos de $A$. Luego la propiedad vale tras $k+1$ compras. $\blacksquare$
 
-Como `validateDag()` verifica con el algoritmo de Kahn que $W$ es acíclico, existe un orden topológico
-de las 19 mejoras y todas se pueden comprar (con dinero suficiente).
+Como `validateDag()` verifica con el algoritmo de Kahn que $W_{\text{web}}$ y $W_{\text{log}}$ son acíclicos,
+cada uno tiene un orden topológico, así que las 18 + 15 mejoras se pueden comprar todas (con dinero
+suficiente).
 
 ### Resultados de libro que usamos sin demostrar
 - **Corrección de Dijkstra** con pesos positivos (Johnsonbaugh, 2017): $\delta(s,t)$ es el peso mínimo.
@@ -248,7 +280,7 @@ de las 19 mejoras y todas se pueden comprar (con dinero suficiente).
 | Teorema 4 (1) | `tests/graph/edmondsKarp.test.ts` y `modelo.test.ts` |
 | Teorema 4 (3) | `tests/graph/modelo.test.ts` — "Teorema 4" |
 | Proposición 5 | `tests/graph/modelo.test.ts` — "Proposición 5" |
-| Proposición 6 | `tests/graph/dag.test.ts` (prerrequisitos) |
+| Proposición 6 | `tests/graph/dag.test.ts` (prerrequisitos) y `modelo.test.ts` (los dos árboles son DAG) |
 
 Comandos: `npm test` corre todas las pruebas; `npm run dev` abre el juego.
 
@@ -256,8 +288,7 @@ Comandos: `npm test` corre todas las pruebas; `npm run dev` abre el juego.
 
 ## 6. Pendiente para la entrega final (14-12)
 - Pasar este modelo a la plantilla del documento de 2–3 páginas.
-- Fase 2 (Pantano, carreteras): revisar la Proposición 5 con pesos de carretera.
-- Fase 4 (Río y Cumbre): puentes y drones como forma de aumentar $c(S^*,T^*)$, conectándolo con el Teorema 4.
+- Mostrar en el video un caso del Teorema 4: mejorar una ruta fuera del corte rojo y ver que $|f^*|$ no cambia.
 - Mantener al día la sección 7 si se usan otras herramientas de IA.
 
 ## 7. Uso de inteligencia artificial
