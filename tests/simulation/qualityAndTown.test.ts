@@ -1962,13 +1962,13 @@ describe('Fase 2: Zonas fijas, multi-conexión, desgaste y mejoras de rutas', ()
 
 describe('Fase 4 Parte A: Días, intro, Finca de Polla Joven 14x9, NPCs ambientales y renombre', () => {
   it('getDayNumber calcula días cada CYCLES_PER_DAY ciclos e introOpen/introSeen persisten correctamente', () => {
-    expect(CYCLES_PER_DAY).toBe(16);
+    expect(CYCLES_PER_DAY).toBe(240);
     expect(getDayNumber(-3)).toBe(1);
     expect(getDayNumber(0)).toBe(1);
-    expect(getDayNumber(15)).toBe(1);
-    expect(getDayNumber(16)).toBe(2);
-    expect(getDayNumber(31)).toBe(2);
-    expect(getDayNumber(32)).toBe(3);
+    expect(getDayNumber(239)).toBe(1);
+    expect(getDayNumber(240)).toBe(2);
+    expect(getDayNumber(479)).toBe(2);
+    expect(getDayNumber(480)).toBe(3);
 
     const state = createInitialGameState();
     expect(state.introOpen).toBe(true);

@@ -8,6 +8,8 @@ import { TownRenderer } from './render/townRenderer';
 import {
   POLLITO_NODE_ID,
   TOWN_NODE_ID,
+  getHourOfDay,
+  getNightDarkness,
 } from './simulation/constants';
 import {
   debugBoostReputation,
@@ -131,6 +133,7 @@ function isUiOverlayOpen(): boolean {
     modals.isLogisticsTreeOpen() ||
     state.graphModalOpen ||
     state.characterMenuOpen ||
+    state.paused ||
     state.activeDialogue !== null
   );
 }
@@ -284,6 +287,13 @@ hud = new HudController(hudRoot, {
       case 'tp_pollito':
         discoverPollitoFarm(state);
         enterNodeEnvironment(state, POLLITO_NODE_ID);
+        break;
+      case 'reset':
+        selectedEdgeId = null;
+        resetGameState(state);
+        state.debugMode = true;
+        clearHeldInputs();
+        fitCamera();
         break;
     }
     saveGameState(state);
@@ -569,6 +579,15 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  // En pausa el menú de pausa tiene el foco: solo P o Esc reanudan.
+  if (state.paused) {
+    if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && !e.repeat) {
+      state.paused = false;
+      syncUi();
+    }
+    return;
+  }
+
   if (e.key === 'Escape') {
     if (state.activeDialogue) {
       state.activeDialogue = null;
@@ -842,6 +861,17 @@ function frame(now: number): void {
     interiorRenderer.render(ctx, canvas, state, sprites, elapsedSec);
   } else {
     networkRenderer.render(ctx, canvas, camera, state, hover, elapsedSec, sprites, selectedEdgeId);
+  }
+
+  // Velo nocturno (dentro de los interiores la luz está prendida: la mitad).
+  const hour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
+  const darkness = getNightDarkness(hour) * (state.viewMode === 'interior' ? 0.5 : 1);
+  if (darkness > 0) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = `rgba(8, 12, 40, ${darkness})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
   }
 
   requestAnimationFrame(frame);

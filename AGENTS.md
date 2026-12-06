@@ -36,7 +36,7 @@
 - **Productores fijos por zona (`ZONE_PRODUCER_DEFS`):** 5 fincas fijas en biomas distintos (`caquita`/Bosque, `enigma`/Pradera, `picantes`/Desierto, `brillosos`/Pantano, `alpinos`/Montaña) desbloqueadas por hitos; `canPlaceNode` bloquea la colocación libre de `'source'`.
 - `state.ts` y `engine.ts`: estado global (`viewMode: 'town' | 'network' | 'interior'`), cadena `source -> dryer -> packer -> market`, calidad (`0..100%`), reputación (`1.0★..5.0★`) y reseñas. Incluye:
   - Mejoras directas de nodos (`upgradeNodeDirect`) e interiores (`upgradeNodeInInterior`).
-  - Mejoras de aristas (`upgradeEdge`: `trail -> road -> drone`, además de soporte `bridge`), reparación (`repairEdge`), desgaste por bioma (`getBiomeWearPerCycle`, alerta bajo `30%` de durabilidad), cruces y peajes (`biomeCrossings`, `toll`, `tollsPaid` cobrados en rutas con flujo activo).
+  - Mejoras de aristas (`upgradeEdge`: `trail -> road -> drone`, además de soporte `bridge`), reparación (`repairEdge`), desgaste por bioma (`getBiomeWearPerCycle` × `ROUTE_WEAR_SCALE = 1/3`, rutas 3 veces más durables; alerta bajo `30%` de durabilidad), cruces y peajes (`biomeCrossings`, `toll`, `tollsPaid` cobrados en rutas con flujo activo).
   - Auto-drenaje de `registeredOrders` en `advanceSimulation` (`AUTO_MARKET_BASE_DRAIN`) para evitar estancamiento del mercado manual.
   - Escritorio operativo en `Tu Casa` (`sellOrPackFromHouse` con acciones `pack_publish` y `direct_sale`), `houseHeat` (`registerHouseVisit`, decae `4`/ciclo) y sospecha por volumen de red + aristas de corte mínimo.
   - **Policía patrullante y escalable:** `officers[]` (`PoliceOfficerState`), `syncPoliceRoster` (escala de `1` a `4` oficiales de `POLICE_PATROL_ROUTES` según sospecha/hito) y `updateTownPolice` (`patrol`, `investigate`, `alert` con detección visual y subida de sospecha).
@@ -52,12 +52,14 @@
 - `characterMood.ts` y `src/render/characterPortrait.ts`: menú **`[F]`** con retrato pixel-art dinámico y adaptación hedónica (`RUSH_DURATION_CYCLES = 4`, `+250` dinero / `+0.6★` fama).
 
 ### 2.3 Renderizado e Interfaz (`src/render/`, `src/ui/` e `index.html`)
-- **HUD (`src/ui/hud.ts`, `src/ui/styles.css`):** KPIs (`Dinero`, `Reputación`, `Sospecha`, `Jornada: Día N` vía `getDayNumber`), **minimapa clickeable `168×108`** con indicador `[M]`, panel de misiones, **tooltip contextual izquierdo (`.hud-tile-tooltip`)** con perks de bioma/hongo y botones de Pausa / `[F] Menú`.
+- **HUD (`src/ui/hud.ts`, `src/ui/styles.css`):** KPIs (`Dinero`, `Reputación`, `Sospecha`, `Jornada: Día N · HH:MM`), **minimapa clickeable `252×162`** con indicador `[M]`, panel de misiones, **panel de construcción vertical a la derecha (`.hud-build-panel`)**, tooltip de la casilla abajo al centro, campana de noticias 🔔 (desplegable) y periódico diario (`.newspaper`), botones de Pausa / `[F] Menú`.
+- **Día y noche (`constants.ts`):** `CYCLES_PER_DAY = 240` (10 min reales por día), `getHourOfDay`, `isNightHour` (20:00–6:00), velo nocturno en `main.ts`; dormir en la cama de casa (`sleepUntilMorning`, solo de noche).
 - **Modales y Cinemática (`src/ui/modals.ts`):**
   - Cinemática intro estilo *Enter the Gungeon* (`introOpen` / `introSeen`, `INTRO_SLIDES`, avance con `Space`/`Enter` y omitir con `Esc`).
-  - Menú `[F]` con pestañas de Retrato, **Inventario** (`inventory`), Controles y Opciones.
-  - PC de Carlitos con pestañas **Web (18)** y **Logística (15)**, más atajo directo `[L]` para Logística y `[G]` para el modal **Grafos**.
-- **Renderizado (`src/render/`):** silueta de granja en el mapa de red (`drawFarmSilhouette` en `renderer.ts`), renderizador rural para `pollito_farm` (`interiorRenderer.ts`), animación de camión postal recortada por `ctx.clip()` al puente de salida (`townRenderer.ts`), `altOverlay.ts` al mantener `Alt` y `spriteRegistry.ts` (`public/sprites/<id>.png` con fallback procedural).
+  - Menú `[F]` con botones (Árbol de Progresión, **Inventario** en cuadritos, Panel de Grafos, Pausa). Controles y Opciones viven en el **menú de pausa** (`P`/`Esc`).
+  - **Un solo menú de progresión** (`PROGRESION.DAG`, 5 columnas: 3 ramas Web + 2 de Logística/Proveedores), desde el PC de Carlitos o `[L]`; `[G]` abre el modal **Grafos**. Los iconos de todas las hojas están en `public/assets/web-tree/`.
+  - Tutorial: `.tutorial-focus` oscurece todo menos el botón que toca pulsar (opciones de diálogo y herramientas).
+- **Renderizado (`src/render/`):** silueta de granja en el mapa de red (`drawFarmSilhouette` en `renderer.ts`), renderizador rural para `pollito_farm` (`interiorRenderer.ts`), camión postal que entra por el puente, para en la Oficina de Correo y sale (`getMailTruckPose`), cartero que vacía los buzones (`getMailboxLetters`) y calor de buzón visible solo tras el primer depósito (`townRenderer.ts`), `altOverlay.ts` al mantener `Alt` y `spriteRegistry.ts` (`public/sprites/<id>.png` con fallback procedural).
 - `index.html`: protección `notranslate` para evitar traducción automática del navegador sobre términos del juego y notación matemática.
 
 ---

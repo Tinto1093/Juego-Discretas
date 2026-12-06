@@ -67,7 +67,8 @@ export const LOGISTICS_BRANCH_META: Record<LogisticsBranchId, LogisticsBranchMet
 };
 
 export function getLogisticsNodeImagePath(nodeId: string): string {
-  return `./assets/logistics-tree/${nodeId}.png`;
+  // Comparte carpeta con el árbol web: todas las hojas viven en assets/web-tree.
+  return `./assets/web-tree/${nodeId}.png`;
 }
 
 export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [

@@ -269,11 +269,42 @@ export const SHIPPING_COST_PER_WEIGHT = 0.45;
 export const MAX_SHIPPING_PENALTY = 12;
 export const MIN_MARGIN_PER_UNIT = 2;
 export const CYCLE_DURATION_SEC = 2.5;
-export const CYCLES_PER_DAY = 16; // 40 s por día (antes 8 ciclos: iba muy rápido)
+/** Un día de juego dura 10 minutos reales: 240 ciclos de 2.5 s. */
+export const CYCLES_PER_DAY = 240;
+/** El Día empieza a las 6:00; de noche (20:00–6:00) se puede dormir. */
+export const DAY_START_HOUR = 6;
 
 export function getDayNumber(cycleCount: number): number {
   return Math.floor(Math.max(0, cycleCount) / CYCLES_PER_DAY) + 1;
 }
+
+/** Hora del día en [0, 24), con `cycleFraction` = avance del ciclo actual (0..1). */
+export function getHourOfDay(cycleCount: number, cycleFraction = 0): number {
+  const inDay = (Math.max(0, cycleCount) % CYCLES_PER_DAY) + cycleFraction;
+  return (DAY_START_HOUR + (inDay / CYCLES_PER_DAY) * 24) % 24;
+}
+
+export function isNightHour(hour: number): boolean {
+  return hour >= 20 || hour < DAY_START_HOUR;
+}
+
+/** Opacidad del velo nocturno: 0 de 7:00 a 18:00, sube al atardecer, máximo de 20:00 a 5:00. */
+export function getNightDarkness(hour: number): number {
+  const MAX = 0.55;
+  if (hour >= 7 && hour < 18) return 0;
+  if (hour >= 18 && hour < 20) return ((hour - 18) / 2) * MAX;
+  if (hour >= 5 && hour < 7) return (1 - (hour - 5) / 2) * MAX;
+  return MAX;
+}
+
+export function formatClock(hour: number): string {
+  const h = Math.floor(hour);
+  const m = Math.floor((hour - h) * 6) * 10;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Las vías duran un 200 % más (3×): el desgaste por ciclo se divide entre 3. */
+export const ROUTE_WEAR_SCALE = 1 / 3;
 
 export const MILESTONE_STREAK_TARGET = 3;
 export const MAX_PARALLEL_EDGES = 4;

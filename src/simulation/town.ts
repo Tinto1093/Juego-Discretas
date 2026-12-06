@@ -14,6 +14,7 @@ import {
   registerHouseVisit,
   registerOrderWithCarlitos,
   sellOrPackFromHouse,
+  sleepUntilMorning,
 } from './engine';
 export { buildNpcDialogue };
 import { enterInterior } from './interiors';
@@ -522,6 +523,9 @@ export function applyDialogueOption(
       state.carlitosPcOpen = true;
       state.statusMessage = 'PC de Carlitos abierta.';
       return { openCarlitosPc: true };
+    case 'sleep':
+      sleepUntilMorning(state);
+      return {};
     case 'close':
       return {};
   }

@@ -72,7 +72,7 @@ export interface CustomerReview {
 export interface NpcDialogueOption {
   id: string;
   label: string;
-  action: 'collect_pollito' | 'register_carlitos' | 'discover_pollito' | 'open_pc' | 'close';
+  action: 'collect_pollito' | 'register_carlitos' | 'discover_pollito' | 'open_pc' | 'sleep' | 'close';
 }
 
 export interface NpcDialogueState {

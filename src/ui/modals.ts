@@ -1,6 +1,7 @@
 import { validateDag, type DagUnlockCheck } from '../core/graph';
 import { renderCharacterPortrait } from '../render/characterPortrait';
-import type { SpriteRegistry } from '../render/spriteRegistry';
+import type { SpriteId, SpriteRegistry } from '../render/spriteRegistry';
+import { getActiveMission } from '../simulation/missions';
 import { computeCharacterMood } from '../simulation/characterMood';
 import { MILESTONES, getDayNumber } from '../simulation/constants';
 import {
@@ -341,8 +342,12 @@ export class ModalController {
 
   private readonly charBackdrop: HTMLElement;
   private readonly charDialog: HTMLElement;
-  private charMenuTab: 'portrait' | 'inventory' | 'controls' | 'options' = 'portrait';
+  private charMenuTab: 'portrait' | 'inventory' = 'portrait';
   private resetArmed = false;
+  private readonly pauseBackdrop: HTMLElement;
+  private readonly pauseDialog: HTMLElement;
+  private pauseTab: 'controls' | 'options' = 'controls';
+  private lastPauseSig = '';
   private resetConfirmTimer: number | null = null;
   private lastCharSig = '';
 
@@ -410,6 +415,15 @@ export class ModalController {
     this.charDialog.setAttribute('aria-modal', 'true');
     this.charBackdrop.appendChild(this.charDialog);
 
+    // Menú de pausa (controles y opciones)
+    this.pauseBackdrop = document.createElement('div');
+    this.pauseBackdrop.className = 'modal-backdrop pause-backdrop';
+    this.pauseDialog = document.createElement('div');
+    this.pauseDialog.className = 'pause-modal';
+    this.pauseDialog.setAttribute('role', 'dialog');
+    this.pauseDialog.setAttribute('aria-modal', 'true');
+    this.pauseBackdrop.appendChild(this.pauseDialog);
+
     // 4. Caja de diálogo con NPCs / Inspecciones
     this.dialogueBox = document.createElement('div');
     this.dialogueBox.className = 'npc-dialogue';
@@ -428,6 +442,7 @@ export class ModalController {
       this.graphBackdrop,
       this.charBackdrop,
       this.dialogueBox,
+      this.pauseBackdrop,
       this.introBackdrop,
     );
   }
@@ -532,6 +547,7 @@ export class ModalController {
     this.updateGraphModal(state);
     this.updateCharacterMenu(state);
     this.updateDialogue(state);
+    this.updatePauseMenu(state);
   }
 
   private updateCarlitosPc(state: GameState): void {
@@ -746,12 +762,21 @@ export class ModalController {
 
     const actions = document.createElement('div');
     actions.className = 'npc-dialogue-actions';
+    // Tutorial: en los primeros pasos se oscurece todo menos la opción que hay que elegir.
+    const missionId = getActiveMission(state).id;
+    const focusOptionIds: Record<string, string[]> = {
+      talk_carlitos: ['discover_pollito'],
+      visit_pollito: ['collect'],
+      register_carlitos: ['register', 'pack_publish'],
+    };
+    const focusIds = focusOptionIds[missionId] ?? [];
     dlg.options.forEach((opt, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `btn${idx === 0 && opt.action !== 'close' ? ' pc-upload-btn' : ''}`;
       const keyLabel = opt.action === 'close' ? 'Esc' : String(idx + 1);
       btn.textContent = `[${keyLabel}] ${opt.label}`;
+      if (focusIds.includes(opt.id)) btn.classList.add('tutorial-focus');
       btn.onclick = () => {
         btn.blur();
         applyDialogueOption(state, opt.id);
@@ -771,89 +796,57 @@ export class ModalController {
     const grid = document.createElement('div');
     grid.className = 'char-menu-grid';
 
-    // Columna izquierda: marco rectangular con 4 franjas trapezoidales apiladas
+    // Columna izquierda: botones del menú [F]
     const frame = document.createElement('div');
     frame.className = 'char-menu-frame';
 
-    const makeStrip = (
-      stripClass: string,
+    const makeMenuBtn = (
+      icon: string,
       label: string,
+      key: string,
       isActive: boolean,
-      onClick: (btn: HTMLButtonElement) => void,
-    ): HTMLElement => {
-      const wrap = document.createElement('div');
-      wrap.className = `char-strip-wrap ${stripClass}${isActive ? ' active' : ''}`;
+      onClick: () => void,
+      extraClass = '',
+    ): HTMLButtonElement => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'char-strip-btn';
-      btn.textContent = label;
+      btn.className = `menu-btn${isActive ? ' active' : ''}${extraClass ? ` ${extraClass}` : ''}`;
+      btn.innerHTML = `<span class="menu-btn-icon" aria-hidden="true">${icon}</span><span class="menu-btn-label">${label}</span>${key ? `<span class="char-key-chip">${key}</span>` : ''}`;
       btn.onclick = () => {
         btn.blur();
-        onClick(btn);
+        onClick();
       };
-      wrap.appendChild(btn);
-      return wrap;
+      return btn;
     };
 
-    const strip1 = makeStrip('strip-1', 'Árbol de Progresión', false, () => {
-      this.disarmResetConfirm();
-      state.characterMenuOpen = false;
-      state.carlitosPcOpen = true;
-      this.charMenuTab = 'portrait';
-      this.update(state);
-      this.callbacks.onStateChanged();
-    });
-
-    const strip2 = makeStrip('strip-2', 'Inventario', this.charMenuTab === 'inventory', () => {
-      this.disarmResetConfirm();
-      this.charMenuTab = this.charMenuTab === 'inventory' ? 'portrait' : 'inventory';
-      this.update(state);
-    });
-
-    const strip3 = makeStrip('strip-3', 'Controles', this.charMenuTab === 'controls', () => {
-      this.disarmResetConfirm();
-      this.charMenuTab = this.charMenuTab === 'controls' ? 'portrait' : 'controls';
-      this.update(state);
-    });
-
-    const strip4 = makeStrip('strip-4', 'Opciones', this.charMenuTab === 'options', () => {
-      this.disarmResetConfirm();
-      this.charMenuTab = this.charMenuTab === 'options' ? 'portrait' : 'options';
-      this.update(state);
-    });
-
-    // 5ta franja dividida: Panel de Grafos [G] / Cerrar [Esc]
-    const strip5Wrap = document.createElement('div');
-    strip5Wrap.className = 'char-strip-wrap strip-5';
-    const strip5Inner = document.createElement('div');
-    strip5Inner.className = 'char-strip-split';
-
-    const graphsBtn = document.createElement('button');
-    graphsBtn.type = 'button';
-    graphsBtn.className = 'char-strip-split-btn';
-    graphsBtn.textContent = 'Panel de Grafos [G]';
-    graphsBtn.onclick = () => {
-      graphsBtn.blur();
-      state.characterMenuOpen = false;
-      state.graphModalOpen = true;
-      this.charMenuTab = 'portrait';
-      this.update(state);
-      this.callbacks.onStateChanged();
-    };
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'char-strip-split-btn close-half';
-    closeBtn.textContent = 'Cerrar [Esc]';
-    closeBtn.onclick = () => {
-      closeBtn.blur();
-      this.closeCharacterMenu(state);
-    };
-
-    strip5Inner.append(graphsBtn, closeBtn);
-    strip5Wrap.appendChild(strip5Inner);
-
-    frame.append(strip1, strip2, strip3, strip4, strip5Wrap);
+    frame.append(
+      makeMenuBtn('▦', 'Árbol de Progresión', 'L', false, () => {
+        state.characterMenuOpen = false;
+        state.carlitosPcOpen = true;
+        this.charMenuTab = 'portrait';
+        this.update(state);
+        this.callbacks.onStateChanged();
+      }),
+      makeMenuBtn('▣', 'Inventario', '', this.charMenuTab === 'inventory', () => {
+        this.charMenuTab = this.charMenuTab === 'inventory' ? 'portrait' : 'inventory';
+        this.update(state);
+      }),
+      makeMenuBtn('◈', 'Panel de Grafos', 'G', false, () => {
+        state.characterMenuOpen = false;
+        state.graphModalOpen = true;
+        this.charMenuTab = 'portrait';
+        this.update(state);
+        this.callbacks.onStateChanged();
+      }),
+      makeMenuBtn('Ⅱ', 'Pausa: controles y opciones', 'P', false, () => {
+        state.characterMenuOpen = false;
+        state.paused = true;
+        this.charMenuTab = 'portrait';
+        this.update(state);
+        this.callbacks.onStateChanged();
+      }),
+      makeMenuBtn('✕', 'Cerrar', 'Esc', false, () => this.closeCharacterMenu(state), 'menu-btn-close'),
+    );
 
     // Columna derecha: Retrato dinámico o panel Controles / Opciones
     const rightCol = document.createElement('div');
@@ -891,7 +884,7 @@ export class ModalController {
     } else if (this.charMenuTab === 'inventory') {
       const panelHead = document.createElement('div');
       panelHead.className = 'char-panel-head';
-      panelHead.innerHTML = '<h3>Inventario · Mochila y Red</h3>';
+      panelHead.innerHTML = '<h3>Inventario</h3>';
       const backBtn = document.createElement('button');
       backBtn.type = 'button';
       backBtn.className = 'btn char-back-btn';
@@ -904,222 +897,279 @@ export class ModalController {
       };
       panelHead.appendChild(backBtn);
 
-      const discoveredNodes = state.nodes.filter((n) => n.discovered).length;
-      const dayNumber = getDayNumber(state.cycleCount);
+      const dryers = state.nodes.filter((n) => n.kind === 'dryer').length;
+      const packers = state.nodes.filter((n) => n.kind === 'packer').length;
+      const slots: Array<{ sprite: SpriteId | null; glyph?: string; name: string; qty: number; note: string }> = [
+        {
+          sprite: 'item_mushroom_raw',
+          name: 'Hongos crudos',
+          qty: state.town.rawMushrooms,
+          note: state.town.rawMushrooms > 0 ? `${state.town.rawQuality}% cal.` : 'Recoge con Polla Joven',
+        },
+        {
+          sprite: 'item_mushroom_packed',
+          name: 'Paquetes',
+          qty: state.town.registeredOrders,
+          note: state.town.registeredOrders > 0 ? `${state.town.registeredQuality}% cal.` : 'Súbelos con Carlitos',
+        },
+        { sprite: 'node_dryer', name: 'Secaderos', qty: dryers, note: 'Construidos en el mapa' },
+        { sprite: 'node_packer', name: 'Empaques', qty: packers, note: 'Construidos en el mapa' },
+        { sprite: null, glyph: '⟿', name: 'Rutas', qty: state.edges.length, note: 'Senderos y vías' },
+        { sprite: null, glyph: '$', name: 'Dinero', qty: state.budget, note: 'Presupuesto' },
+      ];
+      const SLOT_COUNT = 16;
 
       const invBody = document.createElement('div');
-      invBody.className = 'char-inventory-list';
-      invBody.innerHTML = `
-        <div class="char-inv-section">
-          <div class="char-inv-title">Mochila (Operación Manual)</div>
-          <div class="char-control-row">
-            <span>Hongos crudos</span>
-            <strong>${state.town.rawMushrooms} uds (${state.town.rawMushrooms > 0 ? `${state.town.rawQuality}% cal.` : '—'})</strong>
-          </div>
-          <div class="char-control-row">
-            <span>Pedidos en web</span>
-            <strong>${state.town.registeredOrders} uds (${state.town.registeredOrders > 0 ? `${state.town.registeredQuality}% cal.` : '—'})</strong>
-          </div>
-          <div class="char-control-row">
-            <span>Despachos en buzón</span>
-            <strong>${state.town.manualDispatches}</strong>
-          </div>
-        </div>
-        <div class="char-inv-section">
-          <div class="char-inv-title">Red y Progreso</div>
-          <div class="char-control-row">
-            <span>Jornada actual</span>
-            <strong>Día ${dayNumber} (${state.cycleCount} ciclos)</strong>
-          </div>
-          <div class="char-control-row">
-            <span>Nodos Árbol Web</span>
-            <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong>
-          </div>
-          <div class="char-control-row">
-            <span>Nodos Logística</span>
-            <strong>${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length}</strong>
-          </div>
-          <div class="char-control-row">
-            <span>Infraestructura</span>
-            <strong>${discoveredNodes} nodos · ${state.edges.length} rutas</strong>
-          </div>
-        </div>
-      `;
+      invBody.className = 'inv-grid';
+      for (let i = 0; i < SLOT_COUNT; i++) {
+        const item = slots[i];
+        const cell = document.createElement('div');
+        cell.className = item ? 'inv-slot' : 'inv-slot empty';
+        if (item) {
+          cell.title = `${item.name}: ${item.qty} · ${item.note}`;
+          if (item.sprite) {
+            const cv = document.createElement('canvas');
+            cv.width = 32;
+            cv.height = 32;
+            cv.className = 'inv-slot-icon';
+            const cctx = cv.getContext('2d');
+            if (cctx) {
+              cctx.imageSmoothingEnabled = false;
+              this.sprites.drawSprite(cctx, item.sprite, 0, 0, 32, 32);
+            }
+            cell.appendChild(cv);
+          } else {
+            const g = document.createElement('span');
+            g.className = 'inv-slot-glyph';
+            g.textContent = item.glyph ?? '?';
+            cell.appendChild(g);
+          }
+          const qty = document.createElement('span');
+          qty.className = 'inv-slot-qty';
+          qty.textContent = String(item.qty);
+          const name = document.createElement('span');
+          name.className = 'inv-slot-name';
+          name.textContent = item.name;
+          cell.append(qty, name);
+        }
+        invBody.appendChild(cell);
+      }
 
       rightCol.append(panelHead, invBody);
-    } else if (this.charMenuTab === 'controls') {
-      const panelHead = document.createElement('div');
-      panelHead.className = 'char-panel-head';
-      panelHead.innerHTML = '<h3>Controles</h3>';
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'btn char-back-btn';
-      backBtn.textContent = '← Ver Retrato';
-      backBtn.onclick = () => {
-        backBtn.blur();
-        this.disarmResetConfirm();
-        this.charMenuTab = 'portrait';
-        this.update(state);
-      };
-      panelHead.appendChild(backBtn);
-
-      const list = document.createElement('div');
-      list.className = 'char-controls-list';
-      const bindings: Array<[string, string]> = [
-        ['WASD / Flechas', 'Mover personaje'],
-        ['E', 'Interactuar / Inspeccionar / Entrar'],
-        ['M', 'Abrir o cerrar Mapa de Red'],
-        ['F', 'Menú de personaje'],
-        ['G', 'Panel de Grafos'],
-        ['P', 'Pausar / Reanudar'],
-        ['Alt', 'Mostrar capa de Grafos'],
-        ['L', 'Árbol de Logística'],
-        ['1–4 / 0, S', 'Herramientas en Red'],
-        ['Esc', 'Cerrar menú / Salir de interior'],
-      ];
-      for (const [key, desc] of bindings) {
-        const row = document.createElement('div');
-        row.className = 'char-control-row';
-        row.innerHTML = `<span class="char-key-chip">${key}</span><span>${desc}</span>`;
-        list.appendChild(row);
-      }
-
-      rightCol.append(panelHead, list);
-    } else {
-      const panelHead = document.createElement('div');
-      panelHead.className = 'char-panel-head';
-      panelHead.innerHTML = '<h3>Opciones</h3>';
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'btn char-back-btn';
-      backBtn.textContent = '← Ver Retrato';
-      backBtn.onclick = () => {
-        backBtn.blur();
-        this.disarmResetConfirm();
-        this.charMenuTab = 'portrait';
-        this.update(state);
-      };
-      panelHead.appendChild(backBtn);
-
-      const optsList = document.createElement('div');
-      optsList.className = 'char-options-list';
-
-      const makeToggleRow = (
-        label: string,
-        btnText: string,
-        isOn: boolean,
-        onToggle: () => void,
-      ): HTMLElement => {
-        const row = document.createElement('div');
-        row.className = 'char-option-row';
-        const lbl = document.createElement('span');
-        lbl.textContent = label;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `btn char-opt-btn${isOn ? ' active' : ''}`;
-        btn.textContent = btnText;
-        btn.onclick = () => {
-          btn.blur();
-          onToggle();
-        };
-        row.append(lbl, btn);
-        return row;
-      };
-
-      optsList.append(
-        makeToggleRow(
-          'Velocidad',
-          state.speedMultiplier === 2 ? '2x Rápida' : '1x Normal',
-          state.speedMultiplier === 2,
-          () => {
-            state.speedMultiplier = state.speedMultiplier === 1 ? 2 : 1;
-            this.update(state);
-            this.callbacks.onStateChanged();
-          },
-        ),
-        makeToggleRow(
-          'Typewriter',
-          state.settings.typewriterEnabled ? 'Activado' : 'Instantáneo',
-          state.settings.typewriterEnabled,
-          () => {
-            state.settings.typewriterEnabled = !state.settings.typewriterEnabled;
-            this.update(state);
-            this.callbacks.onStateChanged();
-          },
-        ),
-        makeToggleRow(
-          'Capa de Grafos (Alt)',
-          state.altLocked ? 'Fija' : 'Al mantener',
-          state.altLocked,
-          () => {
-            state.altLocked = !state.altLocked;
-            this.update(state);
-            this.callbacks.onStateChanged();
-          },
-        ),
-        makeToggleRow(
-          'Modo Debug (F9)',
-          state.debugMode ? 'Activado' : 'Desactivado',
-          state.debugMode,
-          () => {
-            state.debugMode = !state.debugMode;
-            this.update(state);
-            this.callbacks.onStateChanged();
-          },
-        ),
-      );
-
-      const actionRow = document.createElement('div');
-      actionRow.className = 'char-option-actions';
-
-      const fitBtn = document.createElement('button');
-      fitBtn.type = 'button';
-      fitBtn.className = 'btn';
-      fitBtn.textContent = 'Centrar Cámara';
-      fitBtn.onclick = () => {
-        fitBtn.blur();
-        this.callbacks.onFitView();
-      };
-
-      const resetBtn = document.createElement('button');
-      resetBtn.type = 'button';
-      resetBtn.className = `btn char-reset-btn${this.resetArmed ? ' char-reset-armed' : ''}`;
-      resetBtn.textContent = this.resetArmed ? '¿Confirmar reinicio?' : 'Reiniciar Partida';
-      if (this.resetArmed) {
-        resetBtn.style.background = '#DC2626';
-        resetBtn.style.borderColor = '#FEF08A';
-        resetBtn.style.color = '#FFFFFF';
-        resetBtn.style.fontWeight = '700';
-      }
-      resetBtn.onclick = () => {
-        resetBtn.blur();
-        if (!this.resetArmed) {
-          this.resetArmed = true;
-          if (this.resetConfirmTimer !== null) {
-            window.clearTimeout(this.resetConfirmTimer);
-          }
-          this.resetConfirmTimer = window.setTimeout(() => {
-            this.resetConfirmTimer = null;
-            this.resetArmed = false;
-            if (this.currentState && this.currentState.characterMenuOpen && this.charMenuTab === 'options') {
-              this.update(this.currentState);
-            }
-          }, 4000);
-          this.update(state);
-          return;
-        }
-        this.disarmResetConfirm();
-        state.characterMenuOpen = false;
-        this.charMenuTab = 'portrait';
-        this.callbacks.onReset();
-      };
-
-      actionRow.append(fitBtn, resetBtn);
-      rightCol.append(panelHead, optsList, actionRow);
     }
 
     grid.append(frame, rightCol);
     this.charDialog.appendChild(grid);
+  }
+
+  private buildControlsList(): HTMLElement {
+    const list = document.createElement('div');
+    list.className = 'char-controls-list';
+    const bindings: Array<[string, string]> = [
+      ['WASD / Flechas', 'Mover personaje'],
+      ['E', 'Interactuar / Inspeccionar / Entrar'],
+      ['M', 'Abrir o cerrar Mapa de Red'],
+      ['F', 'Menú de personaje'],
+      ['G', 'Panel de Grafos'],
+      ['P / Esc', 'Pausa (controles y opciones)'],
+      ['Alt', 'Mostrar capa de Grafos'],
+      ['L', 'Árbol de Progresión'],
+      ['E en la cama', 'Dormir (de 20:00 a 6:00)'],
+      ['1–4 / 0, S', 'Herramientas en Red'],
+      ['Esc', 'Cerrar menú / Salir de interior'],
+    ];
+    for (const [key, desc] of bindings) {
+      const row = document.createElement('div');
+      row.className = 'char-control-row';
+      row.innerHTML = `<span class="char-key-chip">${key}</span><span>${desc}</span>`;
+      list.appendChild(row);
+    }
+
+  return list;
+  }
+
+  private buildOptionsPanel(state: GameState): HTMLElement[] {
+    const optsList = document.createElement('div');
+    optsList.className = 'char-options-list';
+
+    const makeToggleRow = (
+      label: string,
+      btnText: string,
+      isOn: boolean,
+      onToggle: () => void,
+    ): HTMLElement => {
+      const row = document.createElement('div');
+      row.className = 'char-option-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = label;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `btn char-opt-btn${isOn ? ' active' : ''}`;
+      btn.textContent = btnText;
+      btn.onclick = () => {
+        btn.blur();
+        onToggle();
+      };
+      row.append(lbl, btn);
+      return row;
+    };
+
+    optsList.append(
+      makeToggleRow(
+        'Velocidad',
+        state.speedMultiplier === 2 ? '2x Rápida' : '1x Normal',
+        state.speedMultiplier === 2,
+        () => {
+          state.speedMultiplier = state.speedMultiplier === 1 ? 2 : 1;
+          this.update(state);
+          this.callbacks.onStateChanged();
+        },
+      ),
+      makeToggleRow(
+        'Typewriter',
+        state.settings.typewriterEnabled ? 'Activado' : 'Instantáneo',
+        state.settings.typewriterEnabled,
+        () => {
+          state.settings.typewriterEnabled = !state.settings.typewriterEnabled;
+          this.update(state);
+          this.callbacks.onStateChanged();
+        },
+      ),
+      makeToggleRow(
+        'Capa de Grafos (Alt)',
+        state.altLocked ? 'Fija' : 'Al mantener',
+        state.altLocked,
+        () => {
+          state.altLocked = !state.altLocked;
+          this.update(state);
+          this.callbacks.onStateChanged();
+        },
+      ),
+      makeToggleRow(
+        'Modo Debug (F9)',
+        state.debugMode ? 'Activado' : 'Desactivado',
+        state.debugMode,
+        () => {
+          state.debugMode = !state.debugMode;
+          this.update(state);
+          this.callbacks.onStateChanged();
+        },
+      ),
+    );
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'char-option-actions';
+
+    const fitBtn = document.createElement('button');
+    fitBtn.type = 'button';
+    fitBtn.className = 'btn';
+    fitBtn.textContent = 'Centrar Cámara';
+    fitBtn.onclick = () => {
+      fitBtn.blur();
+      this.callbacks.onFitView();
+    };
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = `btn char-reset-btn${this.resetArmed ? ' char-reset-armed' : ''}`;
+    resetBtn.textContent = this.resetArmed ? '¿Confirmar reinicio?' : 'Reiniciar Partida';
+    if (this.resetArmed) {
+      resetBtn.style.background = '#DC2626';
+      resetBtn.style.borderColor = '#FEF08A';
+      resetBtn.style.color = '#FFFFFF';
+      resetBtn.style.fontWeight = '700';
+    }
+    resetBtn.onclick = () => {
+      resetBtn.blur();
+      if (!this.resetArmed) {
+        this.resetArmed = true;
+        if (this.resetConfirmTimer !== null) {
+          window.clearTimeout(this.resetConfirmTimer);
+        }
+        this.resetConfirmTimer = window.setTimeout(() => {
+          this.resetConfirmTimer = null;
+          this.resetArmed = false;
+          if (this.currentState && this.currentState.paused) {
+            this.update(this.currentState);
+          }
+        }, 4000);
+        this.update(state);
+        return;
+      }
+      this.disarmResetConfirm();
+      state.characterMenuOpen = false;
+      this.charMenuTab = 'portrait';
+      this.callbacks.onReset();
+      this.update(state);
+    };
+
+    actionRow.append(fitBtn, resetBtn);
+  return [optsList, actionRow];
+  }
+
+  /** Menú de pausa: se muestra mientras el juego está en pausa (P, botón Pausa). */
+  private updatePauseMenu(state: GameState): void {
+    const open = state.paused && !state.introOpen;
+    this.pauseBackdrop.classList.toggle('visible', open);
+    if (!open) {
+      this.lastPauseSig = '';
+      return;
+    }
+    const sig = [
+      this.pauseTab,
+      state.speedMultiplier,
+      state.settings.typewriterEnabled,
+      state.altLocked,
+      state.debugMode,
+      this.resetArmed,
+    ].join('|');
+    if (sig === this.lastPauseSig) return;
+    this.lastPauseSig = sig;
+
+    this.pauseDialog.innerHTML = '';
+    const title = document.createElement('h2');
+    title.className = 'pause-title';
+    title.textContent = 'Pausa';
+
+    const nav = document.createElement('div');
+    nav.className = 'pause-nav';
+    const makeNav = (label: string, active: boolean, onClick: () => void): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `menu-btn${active ? ' active' : ''}`;
+      b.textContent = label;
+      b.onclick = () => {
+        b.blur();
+        onClick();
+      };
+      return b;
+    };
+    nav.append(
+      makeNav('Reanudar [P]', false, () => {
+        state.paused = false;
+        this.disarmResetConfirm();
+        this.update(state);
+        this.callbacks.onStateChanged();
+      }),
+      makeNav('Controles', this.pauseTab === 'controls', () => {
+        this.pauseTab = 'controls';
+        this.update(state);
+      }),
+      makeNav('Opciones', this.pauseTab === 'options', () => {
+        this.pauseTab = 'options';
+        this.update(state);
+      }),
+    );
+
+    const body = document.createElement('div');
+    body.className = 'pause-body';
+    if (this.pauseTab === 'controls') {
+      body.appendChild(this.buildControlsList());
+    } else {
+      body.append(...this.buildOptionsPanel(state));
+    }
+
+    this.pauseDialog.append(title, nav, body);
   }
 
   private renderGraphModal(state: GameState): void {
@@ -1274,16 +1324,20 @@ export class ModalController {
   private renderProgressionModal(state: GameState, mode: 'web' | 'logistics'): void {
     this.pcDialog.innerHTML = '';
 
+    // Un solo menú de progresión: Web (3 ramas) + Logística y Proveedores (2 ramas).
+    // `mode` solo dice desde dónde se abrió (PC de Carlitos o [L]).
     const isWeb = mode === 'web';
-    const nodes: DagTreeNodeView[] = isWeb ? WEB_DAG_NODES : LOGISTICS_DAG_NODES;
-    const branchOrder: string[] = isWeb ? WEB_BRANCH_ORDER : LOGISTICS_BRANCH_ORDER;
-    const branchMeta: Record<string, DagBranchMetaView> = isWeb
-      ? WEB_BRANCH_META
-      : LOGISTICS_BRANCH_META;
-    const unlockedIds = isWeb ? state.unlockedWebNodes : state.unlockedLogisticsNodes;
-    const unlockedSet = new Set(unlockedIds);
+    const webIds = new Set(WEB_DAG_NODES.map((n) => n.id));
+    const isWebNode = (nodeId: string): boolean => webIds.has(nodeId);
+    const nodes: DagTreeNodeView[] = [...WEB_DAG_NODES, ...LOGISTICS_DAG_NODES];
+    const branchOrder: string[] = [...WEB_BRANCH_ORDER, ...LOGISTICS_BRANCH_ORDER];
+    const branchMeta: Record<string, DagBranchMetaView> = {
+      ...WEB_BRANCH_META,
+      ...LOGISTICS_BRANCH_META,
+    };
+    const unlockedSet = new Set([...state.unlockedWebNodes, ...state.unlockedLogisticsNodes]);
     const canUnlock = (nodeId: string): DagUnlockCheck =>
-      isWeb
+      isWebNode(nodeId)
         ? canUnlockWebNode(state.unlockedWebNodes, nodeId, state.budget)
         : canUnlockLogisticsNode(
             state.unlockedLogisticsNodes,
@@ -1292,7 +1346,7 @@ export class ModalController {
             state.milestoneIndex,
           );
     const unlockNode = (nodeId: string): void => {
-      if (isWeb) {
+      if (isWebNode(nodeId)) {
         unlockWebUpgrade(state, nodeId);
       } else {
         unlockLogisticsUpgrade(state, nodeId);
@@ -1301,9 +1355,9 @@ export class ModalController {
       this.callbacks.onStateChanged();
     };
     const getImagePath = (nodeId: string): string =>
-      isWeb ? getWebNodeImagePath(nodeId) : getLogisticsNodeImagePath(nodeId);
+      isWebNode(nodeId) ? getWebNodeImagePath(nodeId) : getLogisticsNodeImagePath(nodeId);
     const getEffectsTags = (nodeId: string): string[] => {
-      if (isWeb) {
+      if (isWebNode(nodeId)) {
         const found = WEB_DAG_NODES.find((n) => n.id === nodeId);
         return found ? formatWebEffects(found.effects) : [];
       }
@@ -1311,12 +1365,11 @@ export class ModalController {
       return found ? formatLogisticsEffects(found.effects) : [];
     };
 
+    // Abrir desde [L] selecciona algo de Logística; desde Carlitos, algo de Web.
     let selectedId = isWeb ? this.selectedWebNodeId : this.selectedLogisticsNodeId;
     if (!nodes.some((n) => n.id === selectedId)) {
       const firstAvail = nodes.find((n) => !unlockedSet.has(n.id) && canUnlock(n.id).ok);
       selectedId = firstAvail?.id ?? nodes[0].id;
-      if (isWeb) this.selectedWebNodeId = selectedId;
-      else this.selectedLogisticsNodeId = selectedId;
     }
 
     // 1. Top Terminal Header con selector de pestaña Web / Logística
@@ -1325,36 +1378,17 @@ export class ModalController {
 
     const titleWrap = document.createElement('div');
     titleWrap.className = 'hacker-title-wrap';
-    titleWrap.innerHTML = isWeb
-      ? `
-        <span class="hacker-prompt">&gt;_ CARLITOS_OS // MYSHROOMS.DAG</span>
-        <span class="hacker-subtitle">Árbol Web (Dark Web, Cripto y OpSec) · Doble clic para desbloquear</span>
-      `
-      : `
-        <span class="hacker-prompt">&gt;_ LOGÍSTICA_OS // RUTAS_RED.DAG</span>
-        <span class="hacker-subtitle">Logística y Proveedores · Doble clic para desbloquear</span>
+    titleWrap.innerHTML = `
+        <span class="hacker-prompt">&gt;_ CARLITOS_OS // PROGRESION.DAG</span>
+        <span class="hacker-subtitle">Web · Logística · Proveedores · Doble clic para desbloquear</span>
       `;
 
     const headerActions = document.createElement('div');
     headerActions.className = 'hacker-header-actions';
 
-    const webTabBtn = document.createElement('button');
-    webTabBtn.type = 'button';
-    webTabBtn.className = `hacker-btn${isWeb ? ' hacker-btn-neon active' : ''}`;
-    webTabBtn.textContent = `Web (${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length})`;
-    webTabBtn.onclick = () => {
-      webTabBtn.blur();
-      if (!isWeb) this.openCarlitosModal(state);
-    };
-
-    const logTabBtn = document.createElement('button');
-    logTabBtn.type = 'button';
-    logTabBtn.className = `hacker-btn${!isWeb ? ' hacker-btn-neon active' : ''}`;
-    logTabBtn.textContent = `Logística (${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length})`;
-    logTabBtn.onclick = () => {
-      logTabBtn.blur();
-      if (isWeb) this.openLogisticsTree(state);
-    };
+    const countBadge = document.createElement('span');
+    countBadge.className = 'hacker-btn hacker-btn-neon active';
+    countBadge.textContent = `Web ${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length} · Logística ${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length}`;
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -1365,7 +1399,7 @@ export class ModalController {
       this.closeCarlitosPc(state);
     };
 
-    headerActions.append(webTabBtn, logTabBtn, closeBtn);
+    headerActions.append(countBadge, closeBtn);
     header.append(titleWrap, headerActions);
     this.pcDialog.appendChild(header);
 
@@ -1454,7 +1488,9 @@ export class ModalController {
           ? `$${node.cost} · Disponible (doble clic)`
           : check.missingPrerequisites.length > 0
             ? `$${node.cost} · Requiere mejoras previas`
-            : `$${node.cost} · Faltan $${node.cost - state.budget}`;
+            : state.budget >= node.cost
+              ? `$${node.cost} · ${check.reason ?? 'Bloqueado'}`
+              : `$${node.cost} · Faltan $${node.cost - state.budget}`;
 
       tooltip.style.borderColor = meta.accentColor;
       tooltip.innerHTML = `
@@ -1474,7 +1510,6 @@ export class ModalController {
     // 3. Una columna vertical por rama
     const columnsGrid = document.createElement('div');
     columnsGrid.className = 'hacker-columns-grid';
-    columnsGrid.style.gridTemplateColumns = `repeat(${branchOrder.length}, minmax(264px, 1fr))`;
 
     for (const branchId of branchOrder) {
       const meta = branchMeta[branchId];
@@ -1556,8 +1591,8 @@ export class ModalController {
 
         nodeBtn.onclick = () => {
           nodeBtn.blur();
-          if (isWeb) this.selectedWebNodeId = node.id;
-          else this.selectedLogisticsNodeId = node.id;
+          this.selectedWebNodeId = node.id;
+          this.selectedLogisticsNodeId = node.id;
           this.update(state);
         };
 
@@ -1592,7 +1627,7 @@ export class ModalController {
     this.pcDialog.appendChild(tooltip);
 
     // Drawer compacto de Reseñas (solo en Árbol Web si se activa [Reseñas (N)])
-    if (isWeb && this.showReviewsPanel) {
+    if (this.showReviewsPanel) {
       const reviewsDrawer = document.createElement('div');
       reviewsDrawer.className = 'hacker-reviews-drawer';
       const revHead = document.createElement('div');
@@ -1628,13 +1663,14 @@ export class ModalController {
 
     // 4. Barra / Terminal Inferior Compacta
     const selectedNode = nodes.find((n) => n.id === selectedId) ?? nodes[0];
+    const selectedIsWeb = isWebNode(selectedNode.id);
     this.pcDialog.appendChild(
       this.createHackerTerminalBar(
         state,
-        mode,
+        selectedIsWeb ? 'web' : 'logistics',
         selectedNode,
         unlockedSet,
-        nodes.length,
+        selectedIsWeb ? WEB_DAG_NODES.length : LOGISTICS_DAG_NODES.length,
         canUnlock(selectedNode.id),
         () => unlockNode(selectedNode.id),
       ),

@@ -10,6 +10,8 @@ import {
   NODE_SPECS,
   POLLITO_BASE_QUALITY,
   POLLITO_NODE_ID,
+  getHourOfDay,
+  isNightHour,
 } from './constants';
 import {
   buildNpcDialogue,
@@ -30,6 +32,7 @@ export type InteriorStationAction =
   | 'upgrade_capacity'
   | 'inspect_node'
   | 'inspect_prop'
+  | 'sleep'
   | 'exit';
 
 export type InteriorPropVisual =
@@ -286,10 +289,10 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
           {
             id: 'prop_bed',
             label: 'Cama',
-            sublabel: 'Descanso pendiente',
+            sublabel: 'Dormir (de noche)',
             col: 1,
             row: 1,
-            action: 'inspect_prop',
+            action: 'sleep',
             accentColor: '#7C2D12',
             propVisual: 'bed',
             subtitle: 'Tu Casa',
@@ -1058,6 +1061,26 @@ export function interactInInterior(state: GameState): {
         spriteId,
         text,
         options: [{ id: 'close', label: 'Cerrar', action: 'close' }],
+      };
+      return { handled: true };
+    }
+
+    case 'sleep': {
+      const night = isNightHour(getHourOfDay(state.cycleCount));
+      state.activeDialogue = {
+        npcId: 'inspect',
+        speaker: 'Cama',
+        subtitle: 'Tu Casa',
+        spriteId: 'node_house',
+        text: night
+          ? 'Ya es de noche. ¿Dormir hasta las 6:00? La red sigue trabajando mientras duermes.'
+          : 'Todavía es de día. Solo puedes dormir de 20:00 a 6:00.',
+        options: night
+          ? [
+              { id: 'sleep', label: 'Dormir hasta las 6:00', action: 'sleep' },
+              { id: 'close', label: 'Todavía no', action: 'close' },
+            ]
+          : [{ id: 'close', label: 'Cerrar', action: 'close' }],
       };
       return { handled: true };
     }

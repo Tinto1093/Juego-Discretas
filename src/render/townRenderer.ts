@@ -119,42 +119,46 @@ export class TownRenderer {
     ctx.fillRect(35 * ts, 15 * ts, 4 * ts, 5);
     ctx.fillRect(35 * ts, 18 * ts - 5, 4 * ts, 5);
 
-    // Clip estricto en la calzada/puente (cols 34..38, rows 15..17) para no invadir árboles vecinos
+    // Camión de correo: entra por el puente de la derecha, para frente a la Oficina de Correo
+    // (cols 26..29) a descargar y vuelve a salir. Clip a la calzada (rows 15..17) para no tapar árboles.
     ctx.beginPath();
-    ctx.rect(34 * ts, 15 * ts, 5 * ts, 3 * ts);
+    ctx.rect(22 * ts, 15 * ts, 17 * ts, 3 * ts);
     ctx.clip();
 
-    // Camión de correo cruzando el puente con pausa natural entre pasadas
-    const truckX = 34 * ts + ((elapsedSec * 52) % (14 * ts)) - 2 * ts;
-    const truckY = 16 * ts + 4;
-    // Sombra
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
-    ctx.fillRect(truckX + 2, truckY + 34, 72, 6);
-    // Caja de carga grande
-    ctx.fillStyle = '#F8FAFC';
-    ctx.fillRect(truckX, truckY, 50, 32);
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(truckX, truckY, 50, 32);
-    // Franja postal azul y amarilla
-    ctx.fillStyle = '#2563EB';
-    ctx.fillRect(truckX + 2, truckY + 13, 46, 6);
-    ctx.fillStyle = '#FACC15';
-    ctx.fillRect(truckX + 2, truckY + 19, 46, 3);
-    // Cabina delantera
-    ctx.fillStyle = '#1D4ED8';
-    ctx.fillRect(truckX + 50, truckY + 6, 22, 26);
-    ctx.strokeRect(truckX + 50, truckY + 6, 22, 26);
-    // Parabrisas y faro
-    ctx.fillStyle = '#93C5FD';
-    ctx.fillRect(truckX + 56, truckY + 9, 13, 12);
-    ctx.fillStyle = '#FEF08A';
-    ctx.fillRect(truckX + 70, truckY + 24, 3, 5);
-    // Ruedas grandes
-    ctx.fillStyle = '#0F172A';
-    ctx.fillRect(truckX + 7, truckY + 30, 11, 7);
-    ctx.fillRect(truckX + 31, truckY + 30, 11, 7);
-    ctx.fillRect(truckX + 55, truckY + 30, 11, 7);
+    const truck = getMailTruckPose(elapsedSec, ts);
+    if (truck) {
+      const truckY = 16 * ts + 4;
+      ctx.save();
+      // El dibujo mira a la derecha; de ida (hacia la izquierda) se voltea.
+      if (truck.facingLeft) {
+        ctx.translate(truck.x + 72, 0);
+        ctx.scale(-1, 1);
+        this.drawMailTruck(ctx, 0, truckY);
+      } else {
+        this.drawMailTruck(ctx, truck.x, truckY);
+      }
+      ctx.restore();
+
+      if (truck.parked) {
+        // Sacos de correo descargados junto al camión
+        ctx.fillStyle = '#D6B98C';
+        ctx.fillRect(truck.x + 76, truckY + 20, 10, 12);
+        ctx.fillRect(truck.x + 88, truckY + 22, 9, 10);
+        ctx.strokeStyle = '#6B4F2C';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(truck.x + 76, truckY + 20, 10, 12);
+        ctx.strokeRect(truck.x + 88, truckY + 22, 9, 10);
+
+        // Revisión policial del camión (desde que salió la noticia)
+        if (state.news.some((n) => n.id === 'truck_inspection')) {
+          sprites.drawSprite(ctx, 'npc_police', truck.x - 30, truckY - 4, 30, 30);
+          ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#FEF08A';
+          ctx.fillText('REVISIÓN', truck.x + 36, truckY - 4);
+        }
+      }
+    }
     ctx.restore();
 
     // Fuente 3x3 alineada en Plaza Central (cols 18..20, rows 15..17)
@@ -207,8 +211,16 @@ export class TownRenderer {
     }
 
     // 2b. Mailboxes con barra recta simple de calor
-    for (const mb of state.town.mailboxes) {
-      this.drawMailbox(ctx, mb.col * ts, mb.row * ts, ts, mb.heat, mb.lockedCycles > 0);
+    const showHeat = state.town.manualDispatches > 0;
+    const mailboxes = state.town.mailboxes;
+    mailboxes.forEach((mb, idx) => {
+      this.drawMailbox(ctx, mb.col * ts, mb.row * ts, ts, mb.heat, mb.lockedCycles > 0, showHeat);
+      this.drawMailboxLetters(ctx, mb.col * ts, mb.row * ts, ts, getMailboxLetters(elapsedSec, idx, mailboxes.length));
+    });
+    if (mailboxes.length > 0) {
+      const visit = Math.floor(elapsedSec / MAILMAN_VISIT_SEC) % mailboxes.length;
+      const mb = mailboxes[visit];
+      this.drawMailman(ctx, mb.col * ts + ts * 0.7, mb.row * ts + ts * 0.35, ts, elapsedSec);
     }
 
     // 2c. Wooden signposts (overlay-only)
@@ -562,6 +574,76 @@ export class TownRenderer {
     ctx.fillRect(x + ts - 13, y + 10, 6, 4);
   }
 
+  private drawMailTruck(ctx: CanvasRenderingContext2D, truckX: number, truckY: number): void {
+    // Sombra
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.fillRect(truckX + 2, truckY + 34, 72, 6);
+    // Caja de carga grande
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(truckX, truckY, 50, 32);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(truckX, truckY, 50, 32);
+    // Franja postal azul y amarilla
+    ctx.fillStyle = '#2563EB';
+    ctx.fillRect(truckX + 2, truckY + 13, 46, 6);
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(truckX + 2, truckY + 19, 46, 3);
+    // Cabina delantera
+    ctx.fillStyle = '#1D4ED8';
+    ctx.fillRect(truckX + 50, truckY + 6, 22, 26);
+    ctx.strokeRect(truckX + 50, truckY + 6, 22, 26);
+    // Parabrisas y faro
+    ctx.fillStyle = '#93C5FD';
+    ctx.fillRect(truckX + 56, truckY + 9, 13, 12);
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(truckX + 70, truckY + 24, 3, 5);
+    // Ruedas grandes
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(truckX + 7, truckY + 30, 11, 7);
+    ctx.fillRect(truckX + 31, truckY + 30, 11, 7);
+    ctx.fillRect(truckX + 55, truckY + 30, 11, 7);
+  }
+
+  /** Cartas de otros vecinos que asoman del buzón (0..3). */
+  private drawMailboxLetters(ctx: CanvasRenderingContext2D, x: number, y: number, ts: number, letters: number): void {
+    const cx = x + ts / 2;
+    for (let i = 0; i < letters; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#FFFFFF' : '#FDE68A';
+      ctx.fillRect(cx - 7 + i * 5, y + 13 - i, 6, 5);
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - 7 + i * 5, y + 13 - i, 6, 5);
+    }
+  }
+
+  /** Cartero que recorre los buzones vaciándolos. */
+  private drawMailman(ctx: CanvasRenderingContext2D, x: number, y: number, ts: number, elapsedSec: number): void {
+    const bob = Math.round(Math.sin(elapsedSec * 6) * 1.5);
+    const w = ts * 0.42;
+    const top = y + bob;
+    // Sombra
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.fillRect(x - 1, y + w * 1.55, w + 2, 3);
+    // Piernas
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(x + w * 0.2, top + w * 1.1, w * 0.22, w * 0.45);
+    ctx.fillRect(x + w * 0.58, top + w * 1.1, w * 0.22, w * 0.45);
+    // Uniforme azul
+    ctx.fillStyle = '#1D4ED8';
+    ctx.fillRect(x, top + w * 0.5, w, w * 0.65);
+    // Cabeza y gorra
+    ctx.fillStyle = '#F5C9A0';
+    ctx.fillRect(x + w * 0.2, top + w * 0.12, w * 0.6, w * 0.42);
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(x + w * 0.12, top, w * 0.76, w * 0.16);
+    // Bolso de cartas
+    ctx.fillStyle = '#92400E';
+    ctx.fillRect(x + w * 0.75, top + w * 0.7, w * 0.4, w * 0.35);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(x + w * 0.8, top + w * 0.64, w * 0.28, w * 0.1);
+  }
+
   private drawMailbox(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -569,6 +651,7 @@ export class TownRenderer {
     ts: number,
     heat: number,
     locked: boolean,
+    showHeat = true,
   ): void {
     const cx = x + ts / 2;
     const bodyColor = locked || heat >= 80 ? '#DC2626' : heat >= 45 ? '#D97706' : '#2563EB';
@@ -593,7 +676,8 @@ export class TownRenderer {
     ctx.fillStyle = '#F8FAFC';
     ctx.fillRect(cx - 6, y + 17, 12, 3);
 
-    // Barra simple de calor encima (sin texto)
+    // Barra simple de calor encima (sin texto): solo desde tu primer depósito
+    if (!showHeat) return;
     const barW = 34;
     const barH = 5;
     const bx = Math.round(cx - barW / 2);
@@ -697,4 +781,33 @@ export class TownRenderer {
     ctx.fillText(label, x + padX + keyW + gap, y + h / 2 + 0.5);
     ctx.restore();
   }
+}
+
+/** Duración de una visita del cartero a cada buzón (s). */
+export const MAILMAN_VISIT_SEC = 8;
+/** Ciclo completo del camión de correo (s): llega, descarga y se va. */
+export const MAIL_TRUCK_PERIOD_SEC = 40;
+
+/**
+ * Posición del camión en x (px) en el instante t, o null si está fuera del pueblo.
+ * 0–8 s entra desde el puente, 8–15 s descarga frente a la Oficina de Correo, 15–23 s sale.
+ */
+export function getMailTruckPose(
+  t: number,
+  ts: number,
+): { x: number; parked: boolean; facingLeft: boolean } | null {
+  const phase = ((t % MAIL_TRUCK_PERIOD_SEC) + MAIL_TRUCK_PERIOD_SEC) % MAIL_TRUCK_PERIOD_SEC;
+  const outside = 40 * ts;
+  const stop = 26 * ts;
+  if (phase < 8) return { x: outside + (stop - outside) * (phase / 8), parked: false, facingLeft: true };
+  if (phase < 15) return { x: stop, parked: true, facingLeft: true };
+  if (phase < 23) return { x: stop + (outside - stop) * ((phase - 15) / 8), parked: false, facingLeft: false };
+  return null;
+}
+
+/** Cartas en el buzón idx: se llenan hasta 3 y el cartero las vacía al pasar. */
+export function getMailboxLetters(t: number, idx: number, count: number): number {
+  const round = MAILMAN_VISIT_SEC * count;
+  const sinceVisit = (((t - idx * MAILMAN_VISIT_SEC) % round) + round) % round;
+  return Math.min(3, Math.floor((sinceVisit / round) * 4));
 }

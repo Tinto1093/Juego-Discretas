@@ -8,6 +8,8 @@ import {
   NODE_SPECS,
   RESTAURANT_UNLOCK_REPUTATION,
   getDayNumber,
+  getHourOfDay,
+  formatClock,
 } from '../simulation/constants';
 import {
   canPlaceNode,
@@ -33,7 +35,7 @@ export interface HudCallbacks {
   onSelectTool: (tool: ToolMode) => void;
   onTogglePause: () => void;
   onDebugAction: (
-    action: 'graph' | 'money' | 'dag' | 'step' | 'rep' | 'alt' | 'tp_town' | 'tp_pollito',
+    action: 'graph' | 'money' | 'dag' | 'step' | 'rep' | 'alt' | 'tp_town' | 'tp_pollito' | 'reset',
   ) => void;
   onFitView: () => void;
   onUpgradeNode: (nodeId: NodeId, stat: 'quality' | 'capacity') => void;
@@ -87,8 +89,8 @@ const EDGE_UPGRADE_LABELS: Record<EdgeKind, string> = {
   drone: 'Dron',
 };
 
-const MINIMAP_W = 168;
-const MINIMAP_H = 108;
+const MINIMAP_W = 252; // 50 % más grande (antes 168×108)
+const MINIMAP_H = 162;
 
 const MINIMAP_TERRAIN_COLORS: Record<TerrainType, string> = {
   meadow: '#A8CC8C',
@@ -156,10 +158,16 @@ export class HudController {
   private menuBtn!: HTMLButtonElement;
   private debugBarEl!: HTMLElement;
   private newsEl!: HTMLElement;
+  private bellBtn!: HTMLButtonElement;
+  private paperEl!: HTMLElement;
   private lastNewsSig: string | null = null;
+  private seenNewsCount = 0;
+  private lastPaperDay: number | null = null;
+  private lastState: GameState | null = null;
 
   private networkFeedbackEl!: HTMLElement;
   private toolbarEl!: HTMLElement;
+  private buildPanelEl!: HTMLElement;
   private altLegend!: HTMLElement;
   private inspectorEl!: HTMLElement;
   private logisticsBtn!: HTMLButtonElement;
@@ -230,7 +238,7 @@ export class HudController {
     this.tileTooltipEl = document.createElement('div');
     this.tileTooltipEl.className = 'hud-tile-tooltip';
 
-    topLeft.append(topLeftRow, this.missionsBoxEl, this.tileTooltipEl);
+    topLeft.append(topLeftRow, this.missionsBoxEl);
 
     // Arriba derecha: Pausa + [F] Menú + Debug bar opcional (solo con F9)
     const topRight = document.createElement('div');
@@ -258,7 +266,17 @@ export class HudController {
       this.callbacks.onOpenCharacterMenu();
     };
 
-    topControls.append(this.pauseBtn, this.menuBtn);
+    this.bellBtn = document.createElement('button');
+    this.bellBtn.type = 'button';
+    this.bellBtn.className = 'btn hud-top-btn hud-bell-btn';
+    this.bellBtn.textContent = '🔔';
+    this.bellBtn.setAttribute('aria-label', 'Noticias del imperio');
+    this.bellBtn.onclick = () => {
+      this.bellBtn.blur();
+      if (this.lastState) this.toggleNewsDropdown(this.lastState);
+    };
+
+    topControls.append(this.bellBtn, this.pauseBtn, this.menuBtn);
 
     this.debugBarEl = document.createElement('div');
     this.debugBarEl.className = 'debug-bar';
@@ -271,6 +289,7 @@ export class HudController {
       { label: 'Capa Alt', action: 'alt' },
       { label: 'Ir: Pueblo Capicúa', action: 'tp_town' },
       { label: 'Ir: Polla Joven', action: 'tp_pollito' },
+      { label: 'Reiniciar partida', action: 'reset' },
     ];
     for (const d of debugButtons) {
       const b = document.createElement('button');
@@ -288,6 +307,10 @@ export class HudController {
     this.newsEl = document.createElement('div');
     this.newsEl.className = 'hud-news';
     this.newsEl.setAttribute('aria-live', 'polite');
+
+    this.paperEl = document.createElement('div');
+    this.paperEl.className = 'newspaper';
+    this.paperEl.setAttribute('role', 'dialog');
 
     topRight.append(topControls, this.newsEl, this.debugBarEl);
     topRow.append(topLeft, topRight);
@@ -334,9 +357,6 @@ export class HudController {
       }
     }
 
-    const toolDivider = document.createElement('span');
-    toolDivider.className = 'tool-divider';
-
     const utilGroup = document.createElement('div');
     utilGroup.className = 'toolbar-group toolbar-group-util';
     const utilTag = document.createElement('span');
@@ -375,9 +395,14 @@ export class HudController {
     };
 
     utilGroup.append(this.logisticsBtn, fitBtn, toolbarMenuBtn);
-    this.toolbarEl.append(buildGroup, editGroup, toolDivider, utilGroup);
+    // Construcción y edición: panel vertical a la derecha; abajo solo quedan las utilidades del mapa.
+    this.buildPanelEl = document.createElement('div');
+    this.buildPanelEl.className = 'hud-build-panel';
+    this.buildPanelEl.append(buildGroup, editGroup);
+    this.toolbarEl.append(utilGroup);
 
-    bottom.append(this.networkFeedbackEl, this.toolbarEl);
+    // La ficha de la casilla va abajo al centro, encima de la barra.
+    bottom.append(this.tileTooltipEl, this.networkFeedbackEl, this.toolbarEl);
 
     this.altLegend = document.createElement('div');
     this.altLegend.className = 'alt-legend';
@@ -391,7 +416,7 @@ export class HudController {
     this.inspectorEl = document.createElement('div');
     this.inspectorEl.className = 'network-inspector';
 
-    this.root.append(topRow, this.altLegend, this.inspectorEl, bottom);
+    this.root.append(topRow, this.altLegend, this.inspectorEl, this.buildPanelEl, bottom, this.paperEl);
 
     this.kpiBudget = kpis.querySelector('#kpi-budget')!;
     this.kpiReputation = kpis.querySelector('#kpi-reputation')!;
@@ -420,9 +445,10 @@ export class HudController {
       state.town.suspicion >= 75 ? 'bad' : state.town.suspicion >= 40 ? 'warn' : 'ok'
     }`;
 
+    this.lastState = state;
     this.renderNews(state);
 
-    const dayText = `Día ${getDayNumber(state.cycleCount)}`;
+    const dayText = `Día ${getDayNumber(state.cycleCount)} · ${formatClock(getHourOfDay(state.cycleCount))}`;
     if (this.kpiDay.textContent !== dayText) {
       this.kpiDay.textContent = dayText;
     }
@@ -448,10 +474,25 @@ export class HudController {
     this.altLegend.classList.toggle('visible', altActive);
 
     this.toolbarEl.style.display = isNetwork ? 'flex' : 'none';
+    this.buildPanelEl.style.display = isNetwork ? 'flex' : 'none';
     this.logisticsBtn.classList.toggle('active', logisticsOpen);
     if (isNetwork) {
+      // Tutorial: foco en la herramienta que pide la misión (hasta que la elija).
+      const hasDryer = state.nodes.some((n) => n.kind === 'dryer' && n.discovered);
+      const focusTool: ToolMode | null =
+        mission.id === 'build_first_network'
+          ? hasDryer
+            ? 'packer'
+            : 'dryer'
+          : mission.id === 'connect_network'
+            ? 'trail'
+            : null;
       for (const [toolId, btn] of this.toolButtons) {
         btn.classList.toggle('active', state.activeTool === toolId);
+        btn.classList.toggle(
+          'tutorial-focus',
+          toolId === focusTool && state.activeTool !== toolId && !state.paused,
+        );
       }
       const feedback = this.getNetworkFeedback(state);
       if (feedback) {
@@ -816,28 +857,90 @@ export class HudController {
   }
 
   private renderNews(state: GameState): void {
+    // Periódico: al empezar un día nuevo sale la portada con las noticias del día anterior.
+    const today = getDayNumber(state.cycleCount);
+    if (this.lastPaperDay === null) {
+      this.lastPaperDay = today;
+    } else if (today > this.lastPaperDay) {
+      this.lastPaperDay = today;
+      this.showNewspaper(state, today);
+    }
+
     const sig = state.news.map((n) => n.id).join('|');
     if (sig === this.lastNewsSig) return;
-    const isNew = this.lastNewsSig !== null && state.news.length > 0;
+    if (this.lastNewsSig === null) this.seenNewsCount = state.news.length;
     this.lastNewsSig = sig;
-    this.newsEl.innerHTML = '';
-    this.newsEl.style.display = state.news.length > 0 ? '' : 'none';
 
+    const unread = Math.max(0, state.news.length - this.seenNewsCount);
+    this.bellBtn.textContent = unread > 0 ? `🔔 ${unread}` : '🔔';
+    this.bellBtn.classList.toggle('unread', unread > 0);
+    this.bellBtn.title = 'Noticias del imperio';
+
+    this.newsEl.innerHTML = '';
     const header = document.createElement('div');
     header.className = 'hud-news-header';
     header.textContent = 'Noticias del imperio';
     this.newsEl.appendChild(header);
-
-    state.news.slice(0, 4).forEach((item, idx) => {
+    if (state.news.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'hud-news-empty';
+      empty.textContent = 'Todavía no hay noticias. Haz tu primera venta.';
+      this.newsEl.appendChild(empty);
+    }
+    for (const item of state.news) {
       const row = document.createElement('div');
-      row.className = idx === 0 && isNew ? 'hud-news-item fresh' : 'hud-news-item';
+      row.className = 'hud-news-item';
       const title = document.createElement('strong');
       title.textContent = `Día ${item.day} · ${item.title}`;
       const text = document.createElement('span');
       text.textContent = item.text;
       row.append(title, text);
       this.newsEl.appendChild(row);
+    }
+  }
+
+  private toggleNewsDropdown(state: GameState): void {
+    const open = !this.newsEl.classList.contains('open');
+    this.newsEl.classList.toggle('open', open);
+    if (open) {
+      this.seenNewsCount = state.news.length;
+      this.bellBtn.textContent = '🔔';
+      this.bellBtn.classList.remove('unread');
+    }
+  }
+
+  private showNewspaper(state: GameState, today: number): void {
+    const yesterday = state.news.filter((n) => n.day === today - 1);
+    this.paperEl.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'newspaper-head';
+    head.innerHTML = `<span>El Diario del Valle</span><small>Día ${today} · Edición de la mañana</small>`;
+    this.paperEl.appendChild(head);
+
+    const stories = yesterday.length > 0
+      ? yesterday
+      : [{ id: 'calm', day: today - 1, title: 'Un día tranquilo en el valle', text: 'Sin novedades: las mulas descansan y los mercados abren como siempre.' }];
+    stories.forEach((story, idx) => {
+      const art = document.createElement('article');
+      art.className = idx === 0 ? 'newspaper-story lead' : 'newspaper-story';
+      const h = document.createElement('h3');
+      h.textContent = story.title;
+      const p = document.createElement('p');
+      p.textContent = story.text;
+      art.append(h, p);
+      this.paperEl.appendChild(art);
     });
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn newspaper-close';
+    close.textContent = 'Cerrar periódico';
+    close.onclick = () => {
+      close.blur();
+      this.paperEl.classList.remove('visible');
+    };
+    this.paperEl.appendChild(close);
+    this.paperEl.classList.add('visible');
   }
 
   private getNetworkFeedback(state: GameState): { text: string; isError: boolean } | null {

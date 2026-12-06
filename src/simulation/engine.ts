@@ -45,6 +45,11 @@ import {
   TOWN_AMBIENT_NPCS,
   TOWN_NODE_ID,
   ZONE_PRODUCER_DEFS,
+  ROUTE_WEAR_SCALE,
+  CYCLES_PER_DAY,
+  getDayNumber,
+  getHourOfDay,
+  isNightHour,
   MUSHROOM_SPECS,
   type NodeKind,
 } from './constants';
@@ -992,7 +997,7 @@ function pushLaunchNews(state: GameState): void {
     state,
     'launch',
     'Nace MyShrooms.net',
-    'Una tienda en línea empezó a vender hongos Caquita en Pueblo Capicúa. La policía ya abrió un expediente.',
+    'Una misteriosa tienda en línea empezó a vender hongos Caquita. Nadie sabe desde dónde opera; la policía ya abrió un expediente.',
   );
 }
 
@@ -1507,6 +1512,10 @@ export function dispatchFromMailbox(
     }
   }
   state.town.lastMailboxId = mb.id;
+  // shortcut: la revisión del camión solo suma sospecha fija; si se quiere, que dependa de la hora del camión.
+  if (state.news.some((n) => n.id === 'truck_inspection')) {
+    state.town.suspicion = clamp(state.town.suspicion + 3, 0, 100);
+  }
 
   if (state.town.suspicion >= 100) {
     const fine = Math.min(state.budget, SUSPICION_FINE_AMOUNT);
@@ -1712,6 +1721,26 @@ export function resetGameState(state: GameState): void {
   clearSavedGameState();
 }
 
+/** Dormir solo de noche: simula los ciclos que faltan hasta las 6:00 del día siguiente. */
+export function sleepUntilMorning(state: GameState): boolean {
+  if (!isNightHour(getHourOfDay(state.cycleCount))) {
+    state.statusMessage = 'Todavía es de día. Solo puedes dormir de 20:00 a 6:00.';
+    return false;
+  }
+  const remaining = CYCLES_PER_DAY - (state.cycleCount % CYCLES_PER_DAY);
+  const budgetBefore = state.budget;
+  const wasPaused = state.paused;
+  state.paused = false;
+  for (let i = 0; i < remaining; i++) {
+    state.cycleProgress = state.cycleDuration;
+    advanceSimulation(state, 1e-6);
+  }
+  state.paused = wasPaused;
+  const diff = state.budget - budgetBefore;
+  state.statusMessage = `Dormiste hasta las 06:00 del Día ${getDayNumber(state.cycleCount)}. La red siguió trabajando: ${diff >= 0 ? '+' : '-'}$${Math.abs(diff)}.`;
+  return true;
+}
+
 export function advanceSimulation(state: GameState, dtSeconds: number): boolean {
   if (state.paused || dtSeconds <= 0) return false;
 
@@ -1777,6 +1806,14 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
   if (delivered > 0 || autoSoldOrders > 0) pushLaunchNews(state);
   if (delivered > 0) pushVarietyNews(state);
   if (state.town.suspicion >= 75) pushPoliceNews(state);
+  if (state.milestoneIndex >= 2 && state.news.some((n) => n.id === 'police_alert')) {
+    pushNews(
+      state,
+      'truck_inspection',
+      'La policía revisa el camión del correo',
+      'Desde hoy cada camión que llega al pueblo pasa por revisión. Los envíos por buzón levantan un poco más de sospecha.',
+    );
+  }
 
   const networkGrossRevenue = Math.round(delivered * state.analysis.marginPerUnit);
   const revenue = networkGrossRevenue + autoRevenue - tollsPaid;
@@ -1805,7 +1842,7 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
     if (flow <= 0) continue;
     const rawWear = getBiomeWearPerCycle(edge.crossedBiomes, edge.kind);
     if (rawWear <= 0) continue;
-    const actualWear = round1(rawWear * wearMultiplier);
+    const actualWear = round1(rawWear * wearMultiplier * ROUTE_WEAR_SCALE);
     if (actualWear <= 0) continue;
 
     const prevDurability = edge.durability;
