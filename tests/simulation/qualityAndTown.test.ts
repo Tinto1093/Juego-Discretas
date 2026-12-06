@@ -9,7 +9,11 @@ import {
   type SpriteId,
 } from '../../src/render/spriteRegistry';
 import {
+  FAME_RUSH_STEP,
+  MONEY_RUSH_STEP,
+  RUSH_DURATION_CYCLES,
   computeCharacterMood,
+  updateCharacterMoodRush,
 } from '../../src/simulation/characterMood';
 import {
   getActiveMission,
@@ -1613,6 +1617,40 @@ describe('Estado emocional del personaje y retrato pixel-art (R3)', () => {
     expect(comboMood.isTired).toBe(true);
     expect(comboMood.primaryMood).toBe('rich');
     expect(comboMood.activeTraits).toEqual(expect.arrayContaining(['rich', 'tired']));
+  });
+
+  it('el dinero y la fama provocan felicidad temporal que decae tras varios ciclos sin nuevos saltos', () => {
+    const state = createInitialGameState();
+    expect(computeCharacterMood(state).primaryMood).toBe('normal');
+
+    // Salto de dinero -> feliz temporalmente
+    state.budget += MONEY_RUSH_STEP;
+    updateCharacterMoodRush(state, false);
+    const moneyRushMood = computeCharacterMood(state);
+    expect(moneyRushMood.isHappy).toBe(true);
+    expect(moneyRushMood.primaryMood).toBe('happy');
+    expect(state.moodTracker.moneyRushCycles).toBe(RUSH_DURATION_CYCLES);
+
+    // Pasan RUSH_DURATION_CYCLES ciclos sin nuevo salto -> vuelve a normal
+    for (let i = 0; i < RUSH_DURATION_CYCLES; i++) {
+      advanceSimulation(state, state.cycleDuration);
+    }
+    const postMoneyMood = computeCharacterMood(state);
+    expect(state.moodTracker.moneyRushCycles).toBe(0);
+    expect(postMoneyMood.isHappy).toBe(false);
+    expect(postMoneyMood.primaryMood).toBe('normal');
+
+    // Salto de fama -> vuelve a ponerse feliz temporalmente y luego se le pasa
+    state.reputation += FAME_RUSH_STEP;
+    updateCharacterMoodRush(state, false);
+    expect(computeCharacterMood(state).isHappy).toBe(true);
+    expect(state.moodTracker.fameRushCycles).toBe(RUSH_DURATION_CYCLES);
+
+    for (let i = 0; i < RUSH_DURATION_CYCLES; i++) {
+      advanceSimulation(state, state.cycleDuration);
+    }
+    expect(state.moodTracker.fameRushCycles).toBe(0);
+    expect(computeCharacterMood(state).isHappy).toBe(false);
   });
 
   it('renderCharacterPortrait dibuja todos los estados de ánimo con save/restore balanceado (depth 0)', () => {

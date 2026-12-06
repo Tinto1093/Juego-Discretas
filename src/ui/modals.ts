@@ -16,6 +16,7 @@ import {
   WEB_DAG_NODES,
   canUnlockWebNode,
   computeWebEffects,
+  getWebNodeImagePath,
   type WebBranchId,
   type WebUpgradeEffects,
   type WebUpgradeNode,
@@ -35,11 +36,11 @@ const BRANCH_ORDER: WebBranchId[] = [
   'logistica_red',
 ];
 
-const STAGE_W = 228;
-const STAGE_H = 236;
-const ROOT_POS = { x: 114, y: 32 };
-const LANE_X: Record<0 | 1 | 2, number> = { 0: 40, 1: 114, 2: 188 };
-const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 32, 1: 112, 2: 192, 3: 222 };
+const STAGE_W = 264;
+const STAGE_H = 274;
+const ROOT_POS = { x: 132, y: 40 };
+const LANE_X: Record<0 | 1 | 2, number> = { 0: 46, 1: 132, 2: 218 };
+const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 40, 1: 132, 2: 224, 3: 256 };
 
 function getNodeStagePos(node: WebUpgradeNode): { x: number; y: number } {
   if (node.colSlot === 'root') {
@@ -512,6 +513,10 @@ export class ModalController {
       moodBadge.className = `char-mood-badge mood-${mood.primaryMood}`;
       moodBadge.textContent = `Estado: ${mood.headline}`;
 
+      const moodNote = document.createElement('div');
+      moodNote.className = 'char-mood-note';
+      moodNote.textContent = mood.flavorNote;
+
       const microStats = document.createElement('div');
       microStats.className = 'char-micro-stats';
       microStats.innerHTML = `
@@ -520,7 +525,7 @@ export class ModalController {
         <span>Web <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong></span>
       `;
 
-      rightCol.append(canvas, moodBadge, microStats);
+      rightCol.append(canvas, moodBadge, moodNote, microStats);
     } else if (this.charMenuTab === 'controls') {
       const panelHead = document.createElement('div');
       panelHead.className = 'char-panel-head';
@@ -821,7 +826,6 @@ export class ModalController {
 
   private renderCarlitosPc(state: GameState): void {
     this.pcDialog.innerHTML = '';
-    const effects = computeWebEffects(state.unlockedWebNodes);
     const unlockedSet = new Set(state.unlockedWebNodes);
 
     if (!WEB_DAG_NODES.some((n) => n.id === this.selectedWebNodeId)) {
@@ -831,7 +835,7 @@ export class ModalController {
       this.selectedWebNodeId = firstAvail?.id ?? WEB_DAG_NODES[0].id;
     }
 
-    // 1. Top Terminal Header
+    // 1. Top Terminal Header (solo título y botón cerrar; indicadores van abajo)
     const header = document.createElement('div');
     header.className = 'hacker-header';
 
@@ -839,12 +843,7 @@ export class ModalController {
     titleWrap.className = 'hacker-title-wrap';
     titleWrap.innerHTML = `
       <span class="hacker-prompt">&gt;_ CARLITOS_OS // MYSHROOMS.DAG</span>
-      <span class="hacker-stats-line">
-        DINERO: <strong>$${state.budget}</strong> ·
-        REP: <strong>${state.reputation.toFixed(1)}★</strong> ·
-        NODOS: <strong>${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong> ·
-        BONOS: +$${effects.priceBonus.toFixed(1)} | -${Math.round(effects.shippingDiscountPct * 100)}% envío | +${effects.qualityRetentionBonus}% cal
-      </span>
+      <span class="hacker-subtitle">Pasa el ratón sobre cada hoja para ver su descripción · Doble clic para desbloquear</span>
     `;
 
     const closeBtn = document.createElement('button');
@@ -890,7 +889,75 @@ export class ModalController {
       this.pcDialog.appendChild(orderBar);
     }
 
-    // 3. Grid de 4 Columnas Verticales (estética hacker)
+    // Tooltip flotante al pasar el ratón sobre las hojas
+    const tooltip = document.createElement('div');
+    tooltip.className = 'hacker-leaf-tooltip';
+    tooltip.hidden = true;
+
+    const positionTooltip = (anchorRect: DOMRect): void => {
+      const margin = 10;
+      const ttRect = tooltip.getBoundingClientRect();
+      let left = anchorRect.right + margin;
+      if (left + ttRect.width > window.innerWidth - 12) {
+        left = anchorRect.left - ttRect.width - margin;
+      }
+      if (left < 12) {
+        left = Math.max(12, Math.min(window.innerWidth - ttRect.width - 12, anchorRect.left));
+      }
+      let top = anchorRect.top + anchorRect.height * 0.5 - ttRect.height * 0.5;
+      if (top + ttRect.height > window.innerHeight - 12) {
+        top = window.innerHeight - ttRect.height - 12;
+      }
+      if (top < 12) top = 12;
+      tooltip.style.left = `${Math.round(left)}px`;
+      tooltip.style.top = `${Math.round(top)}px`;
+    };
+
+    const showLeafTooltip = (node: WebUpgradeNode, anchorEl: HTMLElement): void => {
+      const meta = WEB_BRANCH_META[node.branch];
+      const isUnlocked = unlockedSet.has(node.id);
+      const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
+
+      const prereqText =
+        node.prerequisites.length === 0
+          ? node.id === 'prov_pollito'
+            ? '✓ Descubrimiento NPC (Carlitos)'
+            : '✓ Nodo raíz de columna'
+          : node.prerequisites
+              .map((pid) => {
+                const pNode = WEB_DAG_NODES.find((n) => n.id === pid);
+                return `${unlockedSet.has(pid) ? '✓' : '🔒'} ${pNode?.label ?? pid}`;
+              })
+              .join(' · ');
+
+      const effectPills = formatEffects(node.effects)
+        .map((tag) => `<span class="hacker-effect-pill" style="border-color:${meta.accentColor};color:${meta.accentColor}">${tag}</span>`)
+        .join('');
+
+      const statusText = isUnlocked
+        ? '✓ ACTIVO'
+        : check.ok
+          ? `$${node.cost} · Disponible (doble clic)`
+          : check.missingPrerequisites.length > 0
+            ? `$${node.cost} · Requiere mejoras previas`
+            : `$${node.cost} · Faltan $${node.cost - state.budget}`;
+
+      tooltip.style.borderColor = meta.accentColor;
+      tooltip.innerHTML = `
+        <div class="hacker-tt-head">
+          <strong class="hacker-tt-title">${node.label}</strong>
+          <span class="hacker-tt-branch" style="color:${meta.accentColor}">${meta.name} · T${node.tier}</span>
+        </div>
+        <div class="hacker-tt-desc">${node.description}</div>
+        ${effectPills ? `<div class="hacker-tt-effects">${effectPills}</div>` : ''}
+        <div class="hacker-tt-prereqs">Req: ${prereqText}</div>
+        <div class="hacker-tt-status ${isUnlocked ? 'ok' : check.ok ? 'avail' : ''}" style="${isUnlocked ? `color:${meta.accentColor}` : ''}">${statusText}</div>
+      `;
+      tooltip.hidden = false;
+      positionTooltip(anchorEl.getBoundingClientRect());
+    };
+
+    // 3. Grid de 4 Columnas Verticales (estética hacker con color propio por rama)
     const columnsGrid = document.createElement('div');
     columnsGrid.className = 'hacker-columns-grid';
 
@@ -936,14 +1003,21 @@ export class ModalController {
           .join(' ');
         nodeBtn.style.left = `${pos.x}px`;
         nodeBtn.style.top = `${pos.y}px`;
-        nodeBtn.title = `${node.label} (${isUnlocked ? 'Activa' : `$${node.cost}`})`;
+        nodeBtn.setAttribute('aria-label', `${node.label}: ${node.description}`);
 
         const statusBadge = isUnlocked ? '✓' : prereqsMet ? `$${node.cost}` : '🔒';
         nodeBtn.innerHTML = `
-          <span class="hacker-node-code">${node.iconCode}</span>
+          <img class="hacker-node-img" src="${getWebNodeImagePath(node.id)}" alt="${node.label}" />
           <span class="hacker-node-status">${statusBadge}</span>
           ${hasCrossPrereq ? '<span class="hacker-cross-badge" title="Requiere mejora de otra columna">↗</span>' : ''}
         `;
+
+        nodeBtn.onmouseenter = () => {
+          showLeafTooltip(node, nodeBtn);
+        };
+        nodeBtn.onmouseleave = () => {
+          tooltip.hidden = true;
+        };
 
         nodeBtn.onclick = () => {
           nodeBtn.blur();
@@ -982,6 +1056,7 @@ export class ModalController {
     }
 
     this.pcDialog.appendChild(columnsGrid);
+    this.pcDialog.appendChild(tooltip);
 
     // Drawer compacto de Reseñas (solo si se activa el botón [Reseñas (N)])
     if (this.showReviewsPanel) {
@@ -1053,12 +1128,15 @@ export class ModalController {
       line.setAttribute('y2', String(toPos.y));
       const color =
         fromActive && toActive
-          ? '#00FF66'
+          ? accentColor
           : fromActive
             ? accentColor
             : '#1E293B';
       line.setAttribute('stroke', color);
-      line.setAttribute('stroke-width', fromActive && toActive ? '2.5' : '1.8');
+      line.setAttribute('stroke-width', fromActive && toActive ? '3' : '2');
+      if (fromActive && !toActive) {
+        line.setAttribute('stroke-opacity', '0.55');
+      }
       if (dashed) {
         line.setAttribute('stroke-dasharray', '4 3');
       }
@@ -1115,61 +1193,33 @@ export class ModalController {
     node: WebUpgradeNode,
     unlockedSet: ReadonlySet<string>,
   ): HTMLElement {
-    const meta = WEB_BRANCH_META[node.branch];
+    const effects = computeWebEffects(state.unlockedWebNodes);
     const isUnlocked = unlockedSet.has(node.id);
     const check = canUnlockWebNode(state.unlockedWebNodes, node.id, state.budget);
 
     const bar = document.createElement('div');
     bar.className = 'hacker-terminal-bar';
 
-    const info = document.createElement('div');
-    info.className = 'hacker-terminal-info';
-
-    const headRow = document.createElement('div');
-    headRow.className = 'hacker-terminal-head';
-    headRow.innerHTML = `
-      <span class="hacker-term-code" style="color:${meta.accentColor}">[${node.iconCode}]</span>
-      <strong class="hacker-term-name">${node.label}</strong>
-      <span class="hacker-term-branch" style="color:${meta.accentColor}">${meta.name} · T${node.tier}</span>
-      <span class="hacker-term-cost ${isUnlocked ? 'ok' : ''}">${isUnlocked ? '✓ ACTIVO' : `$${node.cost}`}</span>
+    const statsPanel = document.createElement('div');
+    statsPanel.className = 'hacker-bottom-stats';
+    statsPanel.innerHTML = `
+      <div class="hacker-stat-box">
+        <span class="hacker-stat-label">DINERO</span>
+        <strong class="hacker-stat-value money">$${state.budget}</strong>
+      </div>
+      <div class="hacker-stat-box">
+        <span class="hacker-stat-label">REPUTACIÓN</span>
+        <strong class="hacker-stat-value rep">${state.reputation.toFixed(1)}★</strong>
+      </div>
+      <div class="hacker-stat-box">
+        <span class="hacker-stat-label">NODOS</span>
+        <strong class="hacker-stat-value nodes">${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}</strong>
+      </div>
+      <div class="hacker-stat-box bonuses">
+        <span class="hacker-stat-label">BONOS ACTIVOS</span>
+        <strong class="hacker-stat-bonuses">+$${effects.priceBonus.toFixed(1)} precio · -${Math.round(effects.shippingDiscountPct * 100)}% envío · +${effects.qualityRetentionBonus}% cal.</strong>
+      </div>
     `;
-
-    const descEl = document.createElement('div');
-    descEl.className = 'hacker-term-desc';
-    descEl.textContent = node.description;
-
-    const metaRow = document.createElement('div');
-    metaRow.className = 'hacker-term-meta';
-
-    const effectsWrap = document.createElement('div');
-    effectsWrap.className = 'hacker-term-effects';
-    for (const tag of formatEffects(node.effects)) {
-      const pill = document.createElement('span');
-      pill.className = 'hacker-effect-pill';
-      pill.textContent = tag;
-      effectsWrap.appendChild(pill);
-    }
-
-    const prereqEl = document.createElement('div');
-    prereqEl.className = 'hacker-term-prereqs';
-    if (node.prerequisites.length === 0) {
-      prereqEl.textContent =
-        node.id === 'prov_pollito'
-          ? 'Requiere: ✓ Descubrimiento NPC (Carlitos)'
-          : 'Requiere: ✓ Nodo raíz de columna';
-    } else {
-      const reqList = node.prerequisites
-        .map((pid) => {
-          const pNode = WEB_DAG_NODES.find((n) => n.id === pid);
-          const done = unlockedSet.has(pid);
-          return `${done ? '✓' : '🔒'} ${pNode?.label ?? pid}`;
-        })
-        .join(' · ');
-      prereqEl.textContent = `Requiere: ${reqList}`;
-    }
-
-    metaRow.append(effectsWrap, prereqEl);
-    info.append(headRow, descEl, metaRow);
 
     const actions = document.createElement('div');
     actions.className = 'hacker-terminal-actions';
@@ -1179,12 +1229,12 @@ export class ModalController {
     unlockBtn.className = `hacker-btn ${!isUnlocked && check.ok ? 'hacker-btn-neon' : ''}`;
     unlockBtn.disabled = isUnlocked || !check.ok;
     unlockBtn.textContent = isUnlocked
-      ? '✓ DESBLOQUEADO'
+      ? `✓ ${node.label}`
       : check.ok
-        ? `[DESBLOQUEAR $${node.cost}]`
+        ? `[DESBLOQUEAR ${node.label} · $${node.cost}]`
         : check.missingPrerequisites.length > 0
-          ? 'BLOQUEADO (REQ.)'
-          : `FALTAN $${node.cost - state.budget}`;
+          ? `${node.label} (BLOQUEADO)`
+          : `${node.label} (FALTAN $${node.cost - state.budget})`;
     unlockBtn.onclick = () => {
       unlockBtn.blur();
       if (!isUnlocked && check.ok) {
@@ -1205,7 +1255,7 @@ export class ModalController {
     };
 
     actions.append(unlockBtn, reviewsBtn);
-    bar.append(info, actions);
+    bar.append(statsPanel, actions);
     return bar;
   }
 

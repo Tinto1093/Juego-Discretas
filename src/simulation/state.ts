@@ -159,6 +159,14 @@ export interface NetworkAnalysis {
   effectiveSalePrice: number;
 }
 
+export interface MoodTracker {
+  peakBudgetBaseline: number;
+  peakReputationBaseline: number;
+  moneyRushCycles: number;
+  fameRushCycles: number;
+  lastRushSource: 'money' | 'fame' | null;
+}
+
 export interface CycleReport {
   cycleNumber: number;
   delivered: number;
@@ -206,6 +214,7 @@ export interface GameState {
   debugMode: boolean;
   settings: GameSettings;
   activeDialogue: NpcDialogueState | null;
+  moodTracker: MoodTracker;
   town: TownState;
   interior: InteriorState | null;
 }
@@ -300,6 +309,13 @@ export function createInitialGameState(): GameState {
       typewriterEnabled: true,
     },
     activeDialogue: null,
+    moodTracker: {
+      peakBudgetBaseline: INITIAL_BUDGET,
+      peakReputationBaseline: INITIAL_REPUTATION,
+      moneyRushCycles: 0,
+      fameRushCycles: 0,
+      lastRushSource: null,
+    },
     town: {
       playerX: TOWN_SPAWN.x,
       playerY: TOWN_SPAWN.y,

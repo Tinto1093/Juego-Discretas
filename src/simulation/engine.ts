@@ -62,6 +62,7 @@ import {
   computeWebEffects,
   type WebUpgradeEffects,
 } from './webTree';
+import { updateCharacterMoodRush } from './characterMood';
 
 export interface ActionValidation {
   ok: boolean;
@@ -1185,6 +1186,7 @@ export function dispatchFromMailbox(
   );
   state.reputation = applyReviewToReputation(state.reputation, review, webEffects);
   state.reviews = [review, ...state.reviews].slice(0, 12);
+  updateCharacterMoodRush(state, false);
   state.analysis = evaluateNetwork(state);
 
   state.statusMessage = `${mb.name}: +$${payout} (${review.stars}★, ${effectiveQuality}% cal). Sospecha ${state.town.suspicion}%.`;
@@ -1259,6 +1261,7 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
     state.reviews = [review, ...state.reviews].slice(0, 12);
     state.analysis = evaluateNetwork(state);
   }
+  updateCharacterMoodRush(state, true);
 
   state.lastCycleReport = {
     cycleNumber: state.cycleCount,
