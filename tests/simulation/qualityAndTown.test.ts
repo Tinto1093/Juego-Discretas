@@ -1795,10 +1795,19 @@ describe('Fase 2: Zonas fijas, multi-conexión, desgaste y mejoras de rutas', ()
     expect(state.milestoneIndex).toBe(1);
     expect(state.milestoneStreak).toBe(0);
     expect(state.milestoneCompleted).toBe(false);
-    expect(getNodeById(state, 'node_zone_meadow')?.discovered).toBe(true);
-    expect(getNodeById(state, 'node_zone_desert')?.discovered).toBe(true);
-    expect(getNodeById(state, 'node_zone_swamp')?.discovered).toBe(false);
+    // El hito no revela fincas: habilita sus proveedores en Logística [L].
+    expect(getNodeById(state, 'node_zone_meadow')?.discovered).toBe(false);
     expect(state.statusMessage).toContain(MILESTONES[1].name);
+    expect(state.statusMessage).toContain('Proveedores');
+
+    state.budget = 1000;
+    expect(unlockLogisticsUpgrade(state, 'prov_pradera')).toBe(true);
+    expect(getNodeById(state, 'node_zone_meadow')?.discovered).toBe(true);
+    expect(unlockLogisticsUpgrade(state, 'prov_desierto')).toBe(true);
+    expect(getNodeById(state, 'node_zone_desert')?.discovered).toBe(true);
+    // El pantano se habilita en el Hito 3.
+    expect(unlockLogisticsUpgrade(state, 'prov_pantano')).toBe(false);
+    expect(getNodeById(state, 'node_zone_swamp')?.discovered).toBe(false);
   });
 
   it('agrega calidad correctamente con >1 fuente en un secadero y >1 secadero a distinta profundidad en un empaque', () => {
@@ -1953,13 +1962,13 @@ describe('Fase 2: Zonas fijas, multi-conexión, desgaste y mejoras de rutas', ()
 
 describe('Fase 4 Parte A: Días, intro, Finca de Polla Joven 14x9, NPCs ambientales y renombre', () => {
   it('getDayNumber calcula días cada CYCLES_PER_DAY ciclos e introOpen/introSeen persisten correctamente', () => {
-    expect(CYCLES_PER_DAY).toBe(8);
+    expect(CYCLES_PER_DAY).toBe(16);
     expect(getDayNumber(-3)).toBe(1);
     expect(getDayNumber(0)).toBe(1);
-    expect(getDayNumber(7)).toBe(1);
-    expect(getDayNumber(8)).toBe(2);
-    expect(getDayNumber(15)).toBe(2);
-    expect(getDayNumber(16)).toBe(3);
+    expect(getDayNumber(15)).toBe(1);
+    expect(getDayNumber(16)).toBe(2);
+    expect(getDayNumber(31)).toBe(2);
+    expect(getDayNumber(32)).toBe(3);
 
     const state = createInitialGameState();
     expect(state.introOpen).toBe(true);

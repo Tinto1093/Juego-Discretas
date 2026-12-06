@@ -269,7 +269,7 @@ export const SHIPPING_COST_PER_WEIGHT = 0.45;
 export const MAX_SHIPPING_PENALTY = 12;
 export const MIN_MARGIN_PER_UNIT = 2;
 export const CYCLE_DURATION_SEC = 2.5;
-export const CYCLES_PER_DAY = 8;
+export const CYCLES_PER_DAY = 16; // 40 s por día (antes 8 ciclos: iba muy rápido)
 
 export function getDayNumber(cycleCount: number): number {
   return Math.floor(Math.max(0, cycleCount) / CYCLES_PER_DAY) + 1;
@@ -363,9 +363,9 @@ export const TOWN_AMBIENT_NPCS: ReadonlyArray<TownAmbientNpcDef> = [
     hairColor: '#94A3B8',
     accentColor: '#DB2777',
     ambientLines: [
-      '¡Ave María pues! Desde que Carlitos no sale de ese cuarto, el Wi-Fi del barrio vuela pero huele raro a las 2 a.m.',
-      'Dicen que en la Finca de Polla Joven ahora cultivan "champiñones gourmet". Ajá, y yo nací ayer, mijo.',
-      'Si ves al Oficial Vargas dando vueltas por la esquina, hazte el que está admirando los geranios.',
+      '¡Ave María pues! Desde que Carlitos no sale de ese cuarto, el Wi-Fi del barrio vuela.',
+      'Este pueblo es tan tranquilo que la noticia de la semana fue la gallina que se escapó de la plaza.',
+      'El Oficial Vargas pasa por esta esquina cada tarde y siempre dice lo mismo: aquí nunca pasa nada.',
     ],
   },
   {
@@ -379,7 +379,7 @@ export const TOWN_AMBIENT_NPCS: ReadonlyArray<TownAmbientNpcDef> = [
     hairColor: '#1E293B',
     accentColor: '#D97706',
     ambientLines: [
-      'Parce, me tocó subir loma sin frenos con cuatro cajas marcadas como "té de manzanilla" desde la Finca de Polla Joven.',
+      'Parce, me tocó subir loma sin frenos con cuatro cajas de la ferretería hasta el Barrio Norte.',
       'Un consejo de mensajero: si siempre usas el mismo buzón, hasta las palomas se aprenden tu cara.',
       'Cuando armes carreteras en el mapa, avísame para cambiar la bici por una moto con parrilla.',
     ],
@@ -396,7 +396,7 @@ export const TOWN_AMBIENT_NPCS: ReadonlyArray<TownAmbientNpcDef> = [
     accentColor: '#0D9488',
     ambientLines: [
       'Aquí sentado en la fuente veo quién mete sobres rápido y quién mira pa’ todos lados antes de cruzar.',
-      'En mis tiempos todo se resolvía a pie; ahora hasta los hongos tienen ruta óptima de Dijkstra.',
+      'En mis tiempos todo se resolvía a pie; ahora hasta el panadero tiene ruta óptima de Dijkstra.',
       'Mucho movimiento por el Barrio Norte últimamente, ¿no? Cuida el calor de tu casa antes de que llegue la ronda.',
     ],
   },
@@ -412,8 +412,8 @@ export const TOWN_AMBIENT_NPCS: ReadonlyArray<TownAmbientNpcDef> = [
     accentColor: '#7C3AED',
     ambientLines: [
       'Llevo semanas reseñando cafés aguados esperando que inauguren ese Restaurante Gourmet de la esquina.',
-      'Si tus hongos llegan húmedos y sin empaque, te clavo 1★ sin piedad. Secado y empaque primero, chef.',
-      'Dicen que Polla Joven empezó con Caquita en el bosque, pero los paladares finos ya piden Brillosos y Alpinos.',
+      'Si la comida llega fría o mal empacada, le clavo 1★ sin piedad. La presentación es todo, chef.',
+      'Dicen que en la capital los paladares finos pagan lo que sea por ingredientes exóticos. Aquí solo hay arepa y tinto.',
     ],
   },
   {
@@ -427,9 +427,9 @@ export const TOWN_AMBIENT_NPCS: ReadonlyArray<TownAmbientNpcDef> = [
     hairColor: '#0F172A',
     accentColor: '#16A34A',
     ambientLines: [
-      'Bro, la página de Carlitos en pijama morada carga más rápido que la del banco. Cinco estrellas y propina en cripto.',
-      '¿Ese lote viene de la Finca de Polla Joven? Con buen secado queda brutal para la "meditación creativa".',
-      'Mi paquete llegó disfrazado de tomates orgánicos. Cero sospecha, 10/10 en embalaje discreto.',
+      'Bro, la página de Carlitos carga más rápido que la del banco. No sé qué vende, pero el diseño está brutal.',
+      'En este pueblo no pasa nada desde el festival del maíz. Ojalá alguien abra algo nuevo.',
+      'Mi último paquete llegó envuelto como regalo de cumpleaños. 10/10 en embalaje.',
     ],
   },
 ];

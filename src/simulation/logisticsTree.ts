@@ -4,11 +4,9 @@ import {
   type DagNode,
   type DagUnlockCheck,
 } from '../core/graph';
+import { ZONE_PRODUCER_DEFS } from './constants';
 
-export type LogisticsBranchId =
-  | 'rutas_infra'
-  | 'biomas_zonas'
-  | 'flota_flujo';
+export type LogisticsBranchId = 'logistica' | 'proveedores';
 
 export type LogisticsUpgradeEffects = {
   unlockRoad?: number;
@@ -45,6 +43,8 @@ export type LogisticsUpgradeNode = DagNode<LogisticsUpgradeEffects> & {
   iconCode: string;
   colSlot: 'root' | 0 | 1 | 2;
   rowSlot: 0 | 1 | 2 | 3;
+  /** Finca fija (ZONE_PRODUCER_DEFS) que se descubre al comprar este nodo. */
+  revealsProducerId?: string;
 };
 
 export interface LogisticsBranchMeta {
@@ -54,20 +54,15 @@ export interface LogisticsBranchMeta {
 }
 
 export const LOGISTICS_BRANCH_META: Record<LogisticsBranchId, LogisticsBranchMeta> = {
-  rutas_infra: {
-    id: 'rutas_infra',
-    name: 'Rutas e Infraestructura',
+  logistica: {
+    id: 'logistica',
+    name: 'Logística',
     accentColor: '#38BDF8',
   },
-  biomas_zonas: {
-    id: 'biomas_zonas',
-    name: 'Biomas y Zonas',
+  proveedores: {
+    id: 'proveedores',
+    name: 'Proveedores',
     accentColor: '#34D399',
-  },
-  flota_flujo: {
-    id: 'flota_flujo',
-    name: 'Flota y Flujo',
-    accentColor: '#FBBF24',
   },
 };
 
@@ -76,24 +71,24 @@ export function getLogisticsNodeImagePath(nodeId: string): string {
 }
 
 export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [
-  // Rama 1: Rutas e Infraestructura (5 nodos)
+  // Logística: rutas e infraestructura + flota y flujo (10 nodos)
   {
     id: 'log_ruteo',
     label: 'Ruteo de Senderos',
-    branch: 'rutas_infra',
+    branch: 'logistica',
     tier: 1,
     cost: 55,
     prerequisites: [],
     effects: { shippingDiscountPct: 0.12, qualityRetentionBonus: 4 },
     description: 'Evita pantanos y montañas usando rutas óptimas Dijkstra.',
     iconCode: 'DIJ',
-    colSlot: 'root',
+    colSlot: 0,
     rowSlot: 0,
   },
   {
     id: 'log_carreteras',
     label: 'Carreteras Asfaltadas',
-    branch: 'rutas_infra',
+    branch: 'logistica',
     tier: 2,
     cost: 90,
     prerequisites: ['log_ruteo'],
@@ -106,20 +101,20 @@ export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [
   {
     id: 'log_cuadrillas',
     label: 'Cuadrillas Viales',
-    branch: 'rutas_infra',
+    branch: 'logistica',
     tier: 2,
     cost: 80,
     prerequisites: ['log_ruteo'],
     effects: { repairDiscountPct: 0.25, biomeWearReductionPct: 0.1 },
     description: 'Reduce el costo de reparar rutas dañadas por clima y bioma.',
     iconCode: 'REP',
-    colSlot: 2,
+    colSlot: 1,
     rowSlot: 1,
   },
   {
     id: 'log_puentes',
     label: 'Ingeniería de Puentes',
-    branch: 'rutas_infra',
+    branch: 'logistica',
     tier: 3,
     cost: 140,
     prerequisites: ['log_carreteras'],
@@ -132,7 +127,7 @@ export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [
   {
     id: 'log_drones_ruta',
     label: 'Corredores Aéreos',
-    branch: 'rutas_infra',
+    branch: 'logistica',
     tier: 4,
     cost: 210,
     prerequisites: ['log_carreteras', 'log_drones'],
@@ -140,14 +135,14 @@ export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [
     description: 'Habilita mejorar rutas a Dron aéreo sin desgaste por terreno.',
     iconCode: 'AIR',
     colSlot: 1,
-    rowSlot: 2,
+    rowSlot: 3,
   },
 
-  // Rama 2: Resiliencia de Biomas y Zonas (5 nodos)
+  // Proveedores: una finca por zona + mejoras de bioma (9 nodos)
   {
     id: 'prov_pollito',
     label: 'Finca de Polla Joven',
-    branch: 'biomas_zonas',
+    branch: 'proveedores',
     tier: 1,
     cost: 0,
     prerequisites: [],
@@ -158,22 +153,78 @@ export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [
     rowSlot: 0,
   },
   {
+    id: 'prov_pradera',
+    label: 'Finca Pradera Este',
+    branch: 'proveedores',
+    tier: 2,
+    cost: 110,
+    prerequisites: ['prov_pollito'],
+    effects: {},
+    description: 'Contacto con la finca de hongos Enigma (50% cal.). Se habilita en el Hito 2.',
+    iconCode: 'ENI',
+    colSlot: 0,
+    rowSlot: 1,
+    revealsProducerId: 'node_zone_meadow',
+  },
+  {
+    id: 'prov_desierto',
+    label: 'Invernadero Desierto Sur',
+    branch: 'proveedores',
+    tier: 3,
+    cost: 140,
+    prerequisites: ['prov_pradera'],
+    effects: {},
+    description: 'Contacto con el invernadero de hongos Picantes (45% cal.). Se habilita en el Hito 2.',
+    iconCode: 'PIC',
+    colSlot: 0,
+    rowSlot: 2,
+    revealsProducerId: 'node_zone_desert',
+  },
+  {
+    id: 'prov_pantano',
+    label: 'Cultivo Pantano Este',
+    branch: 'proveedores',
+    tier: 4,
+    cost: 220,
+    prerequisites: ['prov_desierto'],
+    effects: {},
+    description: 'Contacto con el cultivo de hongos Brillosos (65% cal.). Se habilita en el Hito 3.',
+    iconCode: 'BRI',
+    colSlot: 0,
+    rowSlot: 3,
+    revealsProducerId: 'node_zone_swamp',
+  },
+  {
+    id: 'prov_montana',
+    label: 'Estación Cumbre Noroeste',
+    branch: 'proveedores',
+    tier: 4,
+    cost: 300,
+    prerequisites: ['prov_pantano'],
+    effects: {},
+    description: 'Contacto con la estación de hongos Alpinos (75% cal.). Se habilita en el Hito 4.',
+    iconCode: 'ALP',
+    colSlot: 1,
+    rowSlot: 3,
+    revealsProducerId: 'node_zone_mountain',
+  },
+  {
     id: 'prov_sustrato',
     label: 'Composta Estéril',
-    branch: 'biomas_zonas',
+    branch: 'proveedores',
     tier: 2,
     cost: 75,
     prerequisites: ['prov_pollito'],
     effects: { qualityRetentionBonus: 8, flowCapacityBonus: 2 },
     description: 'Mejora el sustrato base para reducir humedad y elevar pureza.',
     iconCode: 'SUB',
-    colSlot: 0,
+    colSlot: 1,
     rowSlot: 1,
   },
   {
     id: 'bio_sellado_clima',
     label: 'Blindaje Climático',
-    branch: 'biomas_zonas',
+    branch: 'proveedores',
     tier: 2,
     cost: 95,
     prerequisites: ['prov_pollito'],
@@ -186,61 +237,60 @@ export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [
   {
     id: 'bio_rutas_zonales',
     label: 'Mapeo de Zonas',
-    branch: 'biomas_zonas',
+    branch: 'proveedores',
     tier: 3,
     cost: 120,
     prerequisites: ['prov_sustrato', 'bio_sellado_clima'],
-    effects: { zoneDiscoveryTier: 1, zoneValueBonusPct: 0.1 },
-    description: 'Amplía prospección de fincas fijas y mejora valor por variedad.',
+    effects: { zoneValueBonusPct: 0.1 },
+    description: 'Mapea los biomas y mejora el valor de venta por variedad de origen.',
     iconCode: 'MAP',
     colSlot: 1,
-    rowSlot: 1,
+    rowSlot: 2,
   },
   {
     id: 'bio_aclimatacion',
     label: 'Aclimatación Extrema',
-    branch: 'biomas_zonas',
+    branch: 'proveedores',
     tier: 4,
     cost: 185,
     prerequisites: ['bio_rutas_zonales'],
     effects: { biomeWearReductionPct: 0.3, zoneValueBonusPct: 0.15, qualityRetentionBonus: 6 },
     description: 'Resiliencia avanzada en pantano/montaña y prima gourmet de origen.',
     iconCode: 'BIO',
-    colSlot: 1,
+    colSlot: 2,
     rowSlot: 2,
   },
 
-  // Rama 3: Flota y Capacidad de Flujo (5 nodos)
   {
     id: 'flota_carga',
     label: 'Flota de Mulas',
-    branch: 'flota_flujo',
+    branch: 'logistica',
     tier: 1,
     cost: 60,
     prerequisites: [],
     effects: { flowCapacityBonus: 2 },
     description: 'Refuerza las recuas iniciales para subir la capacidad por arista.',
     iconCode: 'FLT',
-    colSlot: 'root',
+    colSlot: 2,
     rowSlot: 0,
   },
   {
     id: 'log_vacio',
     label: 'Sellado al Vacío',
-    branch: 'flota_flujo',
+    branch: 'logistica',
     tier: 2,
     cost: 95,
     prerequisites: ['flota_carga', 'log_ruteo'],
     effects: { qualityRetentionBonus: 10, flowCapacityBonus: 2 },
     description: 'Empaque compacto que conserva frescura y aumenta capacidad de carga.',
     iconCode: 'VAC',
-    colSlot: 0,
-    rowSlot: 1,
+    colSlot: 1,
+    rowSlot: 2,
   },
   {
     id: 'flota_empaque',
     label: 'Cadena de Empaque',
-    branch: 'flota_flujo',
+    branch: 'logistica',
     tier: 2,
     cost: 115,
     prerequisites: ['flota_carga'],
@@ -253,28 +303,28 @@ export const LOGISTICS_DAG_NODES: LogisticsUpgradeNode[] = [
   {
     id: 'log_drones',
     label: 'Flota Autónoma',
-    branch: 'flota_flujo',
+    branch: 'logistica',
     tier: 3,
     cost: 170,
     prerequisites: ['flota_empaque'],
     effects: { flowCapacityBonus: 6, shippingDiscountPct: 0.12 },
     description: 'Unidades nocturnas que amplían capacidad y reducen costo operativo.',
     iconCode: 'DRN',
-    colSlot: 1,
-    rowSlot: 1,
+    colSlot: 2,
+    rowSlot: 2,
   },
   {
     id: 'log_malla',
     label: 'Malla Gourmet',
-    branch: 'flota_flujo',
+    branch: 'logistica',
     tier: 4,
     cost: 220,
     prerequisites: ['log_vacio', 'prov_sustrato', 'log_drones'],
     effects: { flowCapacityBonus: 5, shippingDiscountPct: 0.15, priceBonus: 3.5 },
     description: 'Sincroniza fincas, desierto y empaques rumbo al Restaurante final.',
     iconCode: 'NET',
-    colSlot: 1,
-    rowSlot: 2,
+    colSlot: 2,
+    rowSlot: 3,
   },
 ];
 
@@ -306,6 +356,19 @@ export function canUnlockLogisticsNode(
   unlockedIds: ReadonlySet<string> | readonly string[],
   nodeId: string,
   budget?: number,
+  milestoneIndex?: number,
 ): DagUnlockCheck {
-  return canUnlockDagNode(LOGISTICS_DAG_NODES, unlockedIds, nodeId, budget);
+  const check = canUnlockDagNode(LOGISTICS_DAG_NODES, unlockedIds, nodeId, budget);
+  if (!check.ok || milestoneIndex === undefined) return check;
+  // Un proveedor solo se puede contratar desde el hito en que se habilita su zona.
+  const producerId = LOGISTICS_DAG_NODES.find((n) => n.id === nodeId)?.revealsProducerId;
+  const def = ZONE_PRODUCER_DEFS.find((d) => d.id === producerId);
+  if (def && def.unlockMilestone > milestoneIndex) {
+    return {
+      ok: false,
+      reason: `Este proveedor se habilita en el Hito ${def.unlockMilestone + 1}.`,
+      missingPrerequisites: [],
+    };
+  }
+  return check;
 }

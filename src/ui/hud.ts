@@ -155,6 +155,8 @@ export class HudController {
   private pauseBtn!: HTMLButtonElement;
   private menuBtn!: HTMLButtonElement;
   private debugBarEl!: HTMLElement;
+  private newsEl!: HTMLElement;
+  private lastNewsSig: string | null = null;
 
   private networkFeedbackEl!: HTMLElement;
   private toolbarEl!: HTMLElement;
@@ -282,7 +284,12 @@ export class HudController {
       this.debugBarEl.appendChild(b);
     }
 
-    topRight.append(topControls, this.debugBarEl);
+    // Panel de noticias del imperio (lo más reciente arriba)
+    this.newsEl = document.createElement('div');
+    this.newsEl.className = 'hud-news';
+    this.newsEl.setAttribute('aria-live', 'polite');
+
+    topRight.append(topControls, this.newsEl, this.debugBarEl);
     topRow.append(topLeft, topRight);
 
     // Parte inferior (solo vista Red)
@@ -412,6 +419,8 @@ export class HudController {
     this.kpiSuspicion.className = `kpi-value ${
       state.town.suspicion >= 75 ? 'bad' : state.town.suspicion >= 40 ? 'warn' : 'ok'
     }`;
+
+    this.renderNews(state);
 
     const dayText = `Día ${getDayNumber(state.cycleCount)}`;
     if (this.kpiDay.textContent !== dayText) {
@@ -804,6 +813,31 @@ export class HudController {
     actions.appendChild(repBtn);
 
     this.inspectorEl.appendChild(actions);
+  }
+
+  private renderNews(state: GameState): void {
+    const sig = state.news.map((n) => n.id).join('|');
+    if (sig === this.lastNewsSig) return;
+    const isNew = this.lastNewsSig !== null && state.news.length > 0;
+    this.lastNewsSig = sig;
+    this.newsEl.innerHTML = '';
+    this.newsEl.style.display = state.news.length > 0 ? '' : 'none';
+
+    const header = document.createElement('div');
+    header.className = 'hud-news-header';
+    header.textContent = 'Noticias del imperio';
+    this.newsEl.appendChild(header);
+
+    state.news.slice(0, 4).forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = idx === 0 && isNew ? 'hud-news-item fresh' : 'hud-news-item';
+      const title = document.createElement('strong');
+      title.textContent = `Día ${item.day} · ${item.title}`;
+      const text = document.createElement('span');
+      text.textContent = item.text;
+      row.append(title, text);
+      this.newsEl.appendChild(row);
+    });
   }
 
   private getNetworkFeedback(state: GameState): { text: string; isError: boolean } | null {

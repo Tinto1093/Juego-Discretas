@@ -112,7 +112,7 @@ Su capacidad es $c(S,T) = \sum_{e:\ \text{orig}(e)\in S,\ \text{dest}(e)\in T} c
 
 ### 2.7 Árboles de progresión (DAG)
 Hay dos grafos dirigidos de mejoras, $W_{\text{web}} = (U_{\text{web}}, P_{\text{web}})$ (árbol web de Carlitos:
-18 mejoras en 3 ramas) y $W_{\text{log}} = (U_{\text{log}}, P_{\text{log}})$ (Logística: 15 mejoras en 3 ramas),
+18 mejoras en 3 ramas) y $W_{\text{log}} = (U_{\text{log}}, P_{\text{log}})$ (Logística: 19 mejoras en 2 ramas, Logística y Proveedores),
 con $(a,b) \in P$ si $a$ es prerrequisito de $b$. Los conjuntos de mejoras compradas son
 $A_{\text{web}} \subseteq U_{\text{web}}$ y $A_{\text{log}} \subseteq U_{\text{log}}$.
 *Código:* `WEB_DAG_NODES` (`src/simulation/webTree.ts`), `LOGISTICS_DAG_NODES` (`logisticsTree.ts`),
@@ -259,7 +259,7 @@ prerrequisito de $b$ ya está en $A$; para los elementos que ya estaban vale la 
 nunca se quitan elementos de $A$. Luego la propiedad vale tras $k+1$ compras. $\blacksquare$
 
 Como `validateDag()` verifica con el algoritmo de Kahn que $W_{\text{web}}$ y $W_{\text{log}}$ son acíclicos,
-cada uno tiene un orden topológico, así que las 18 + 15 mejoras se pueden comprar todas (con dinero
+cada uno tiene un orden topológico, así que las 18 + 19 mejoras se pueden comprar todas (con dinero
 suficiente).
 
 ### Resultados de libro que usamos sin demostrar

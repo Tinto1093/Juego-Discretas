@@ -42,12 +42,12 @@
   - **Policía patrullante y escalable:** `officers[]` (`PoliceOfficerState`), `syncPoliceRoster` (escala de `1` a `4` oficiales de `POLICE_PATROL_ROUTES` según sospecha/hito) y `updateTownPolice` (`patrol`, `investigate`, `alert` con detección visual y subida de sospecha).
 - `persistence.ts`: autoguardado/carga versionado en `localStorage` (`SAVE_STORAGE_KEY = 'htsm_save_v1'`, `SAVE_VERSION = 1`, `saveGameState`, `loadGameState`, `clearSavedGameState`), limpiado por `resetGameState`.
 - `town.ts`: pueblo caminable `40×32` con **6 buzones** (`TOWN_MAILBOX_DEFS`) y mecánica de calor/rotación, 4 edificios funcionales (`Tu Casa`, `Casa de Carlitos`, `Estación de Vigilancia`, `Restaurante Gourmet`), edificios decorativos y **5 NPCs ambientales** (`TOWN_AMBIENT_NPCS`: Doña Marta, Memo, Don Fabio, Sofía, El Flaco).
-- **Personajes y Granja de Polla Joven:** renombre global visible `"Pollito"` → `"Polla Joven"` (manteniendo IDs internos como `POLLITO_NODE_ID`, `pollito_farm`, `prov_pollito`). **Carlitos** (rasgos peruanos, pijama de My Little Pony morada, muletilla `"brothers"`); **Polla Joven** (granja al bosque oeste, calidad base `30%`); **Oficial Vargas** + patrullas adicionales.
+- **Personajes y Granja de Polla Joven:** renombre global visible `"Pollito"` → `"Polla Joven"` (manteniendo IDs internos como `POLLITO_NODE_ID`, `pollito_farm`, `prov_pollito`). **Carlitos** (rasgos peruanos, pijama de My Little Pony morada, llama `"brothers"` al jugador, sin saludos tipo "habla brothers"); **Polla Joven** (granja al bosque oeste, calidad base `30%`); **Oficial Vargas** + patrullas adicionales.
 - `interiors.ts`: salas `10×7` para edificios/nodos y el interior rural completo **`14×9` de `pollito_farm`** (`POLLITO_FARM_MAP` con establo, malla sombra, corral, pozo y salida).
 - `missions.ts`: guía paso a paso de 7 pasos (`talk_carlitos` → `visit_pollito` → `register_carlitos` → `dispatch_mailbox` → `build_first_network` → `connect_network` → `grow_empire` / `restaurant_ready`).
 - **Árboles DAG separados (PC de Carlitos y `[L]`):**
   - `webTree.ts`: **18 nodos en 3 ramas** (`dark_clearnet`, `cripto_lavado`, `opsec_anon`).
-  - `logisticsTree.ts`: **15 nodos en 3 ramas** (`rutas_infra`, `biomas_zonas`, `flota_flujo`) — controla desbloqueo de `road`, `bridge`, `drone`, descuentos y resiliencia de biomas.
+  - `logisticsTree.ts`: **19 nodos en 2 ramas** (`logistica`, `proveedores`; un solo menú [L]) — cada proveedor (`revealsProducerId`) descubre la finca de su zona y se habilita en el hito de esa zona; controla desbloqueo de `road`, `bridge`, `drone`, descuentos y resiliencia de biomas.
   - `computeCombinedProgressionEffects` combina ambos árboles.
 - `characterMood.ts` y `src/render/characterPortrait.ts`: menú **`[F]`** con retrato pixel-art dinámico y adaptación hedónica (`RUSH_DURATION_CYCLES = 4`, `+250` dinero / `+0.6★` fama).
 

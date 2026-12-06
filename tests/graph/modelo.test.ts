@@ -145,9 +145,9 @@ describe('Proposición 5: la red construida pesa al menos lo que el MST', () => 
 });
 
 describe('Proposición 6: los dos árboles de progresión son DAG', () => {
-  it('el árbol web (18) y el de logística (15) son acíclicos y sin prerrequisitos faltantes', () => {
+  it('el árbol web (18) y el de logística (19) son acíclicos y sin prerrequisitos faltantes', () => {
     expect(WEB_DAG_NODES).toHaveLength(18);
-    expect(LOGISTICS_DAG_NODES).toHaveLength(15);
+    expect(LOGISTICS_DAG_NODES).toHaveLength(19);
     for (const tree of [WEB_DAG_NODES, LOGISTICS_DAG_NODES]) {
       const res = validateDag(tree);
       expect(res.isDag).toBe(true);

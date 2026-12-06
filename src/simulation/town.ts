@@ -18,6 +18,7 @@ import {
 export { buildNpcDialogue };
 import { enterInterior } from './interiors';
 import { computeCombinedProgressionEffects } from './webTree';
+import { pushNews } from './state';
 import type {
   Direction,
   GameState,
@@ -139,7 +140,7 @@ export const TOWN_SIGNS: ReadonlyArray<TownSignDef> = [
     col: 1,
     row: 14,
     description:
-      'Señal Oeste: "Rumbo al Valle de los Hongos [M]. Si ves mulas con cajas selladas, son adaptógenos artesanales".',
+      'Señal Oeste: "Rumbo al Valle [M]. Cuidado con las mulas en la curva".',
   },
   {
     id: 'sign_tech_alley',
@@ -534,7 +535,7 @@ const EMPTY_BUILDING_DESCRIPTIONS: Record<string, string> = {
   empty_taller:
     'Taller de Bicis: inflan llantas con fe. Algún día reemplazarás las mulas del valle por bicis eléctricas.',
   empty_estudio:
-    'Estudio Diseño: hicieron el logo de MyShrooms creyendo que era una startup vegana de champiñones.',
+    'Estudio Diseño: le hicieron el logo a la página de Carlitos sin preguntar qué vende.',
   empty_bodega:
     'Bodega Antigua: huele a madera húmeda. Demasiado pegada a la comisaría como para guardar mercancía ahí.',
   empty_correo_norte:
@@ -550,7 +551,7 @@ const EMPTY_BUILDING_DESCRIPTIONS: Record<string, string> = {
   empty_local_sur:
     'Local Vacío Sur: en arriendo. Candidato perfecto para una futura fachada de té matcha artesanal.',
   empty_optica:
-    'Óptica Sur: examen visual gratis. Ni con gafas nuevas el Oficial Vargas distingue un hongo de un té verde.',
+    'Óptica Sur: examen visual gratis. El Oficial Vargas viene cada mes y sigue sin ver nada raro.',
 };
 
 const FACING_VECTORS: Record<Direction, { dx: number; dy: number }> = {
@@ -682,7 +683,7 @@ function buildTileInspectTarget(
         inspectCategory: 'fence',
         subtitle: 'Permiso en trámite',
         description:
-          'Valla amarilla de seguridad: "Obra gourmet patrocinada por ventas de adaptógenos totalmente legales".',
+          'Valla amarilla de seguridad: "Obra en construcción: futuro Restaurante Gourmet".',
         spriteId: 'node_restaurant_wide',
       };
     case 'tree':
@@ -916,6 +917,14 @@ export function interactInTown(state: GameState): {
         state.statusMessage =
           'Restaurante en obra: alcanza 4.0★ y conecta una red activa para inaugurarlo.';
       } else {
+        if (!state.town.restaurantInaugurated) {
+          pushNews(
+            state,
+            'restaurant',
+            'Inauguran el Restaurante Gourmet',
+            'El imperio abre su restaurante en Pueblo Capicúa. Los críticos ya hacen fila.',
+          );
+        }
         state.town.restaurantInaugurated = true;
         state.statusMessage =
           '¡Restaurante Gourmet inaugurado! Tus hongos de calidad certificada ya se sirven en sala.';
@@ -1116,6 +1125,12 @@ export function updateTownPolice(state: GameState, dt: number): void {
         spottedInStep = true;
         anySpottedThisCall = true;
         officer.alertState = 'alert';
+        pushNews(
+          state,
+          'police_alert',
+          '¡La policía va tras la pista!',
+          'El Oficial Vargas te vio con paquetes sospechosos. Desde ahora la ronda vigila el pueblo.',
+        );
         officer.facing = directionFromVector(
           state.town.playerX - officer.x,
           state.town.playerY - officer.y,

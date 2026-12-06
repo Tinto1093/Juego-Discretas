@@ -10,6 +10,7 @@ import {
   type InteriorKind,
   type InteriorState,
   type MailboxState,
+  type NewsItem,
   type NodeEnvironmentKind,
   type PoliceOfficerState,
   type SimEdge,
@@ -173,6 +174,20 @@ function sanitizeEdges(raw: unknown): SimEdge[] | null {
     });
   }
   return edges;
+}
+
+function sanitizeNews(raw: unknown): NewsItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item): item is NewsItem =>
+        isRecord(item) &&
+        typeof item.id === 'string' &&
+        isFiniteNum(item.day) &&
+        typeof item.title === 'string' &&
+        typeof item.text === 'string',
+    )
+    .map(({ id, day, title, text }) => ({ id, day, title, text }));
 }
 
 function sanitizeReviews(raw: unknown): CustomerReview[] {
@@ -533,6 +548,7 @@ export function loadGameState(
       unlockedWebNodes,
       unlockedLogisticsNodes,
       reviews: sanitizeReviews(saved.reviews),
+      news: sanitizeNews(saved.news),
       carlitosPcOpen: false,
       graphModalOpen: false,
       characterMenuOpen: false,

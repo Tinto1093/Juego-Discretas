@@ -1,6 +1,7 @@
 import type { EdgeId, EdgeKind, NodeId, TerrainType } from '../core/graph';
 import type { SpriteId } from '../render/spriteRegistry';
 import {
+  getDayNumber,
   CYCLE_DURATION_SEC,
   INITIAL_BUDGET,
   INITIAL_REPUTATION,
@@ -48,6 +49,14 @@ export type TutorialStep =
   | 'visit_pollito'
   | 'connect_network'
   | 'completed';
+
+/** Noticia del imperio para el panel de notificaciones (la más reciente primero). */
+export interface NewsItem {
+  id: string;
+  day: number;
+  title: string;
+  text: string;
+}
 
 export interface CustomerReview {
   id: string;
@@ -258,6 +267,7 @@ export interface GameState {
   unlockedWebNodes: string[];
   unlockedLogisticsNodes: string[];
   reviews: CustomerReview[];
+  news: NewsItem[];
   carlitosPcOpen: boolean;
   graphModalOpen: boolean;
   characterMenuOpen: boolean;
@@ -269,6 +279,12 @@ export interface GameState {
   moodTracker: MoodTracker;
   town: TownState;
   interior: InteriorState | null;
+}
+
+/** Publica una noticia una sola vez por id. La policía sabe de los hongos desde la primera. */
+export function pushNews(state: GameState, id: string, title: string, text: string): void {
+  if (state.news.some((n) => n.id === id)) return;
+  state.news = [{ id, day: getDayNumber(state.cycleCount), title, text }, ...state.news].slice(0, 30);
 }
 
 export function createEmptyAnalysis(): NetworkAnalysis {
@@ -354,6 +370,7 @@ export function createInitialGameState(): GameState {
     unlockedWebNodes: [],
     unlockedLogisticsNodes: [],
     reviews: [],
+    news: [],
     carlitosPcOpen: false,
     graphModalOpen: false,
     characterMenuOpen: false,

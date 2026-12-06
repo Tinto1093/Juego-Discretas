@@ -286,7 +286,7 @@ describe('DAG & Árbol de Mejoras Web (Carlitos)', () => {
 });
 
 describe('DAG & Árbol de Logística (LOGISTICS_DAG_NODES)', () => {
-  it('valida LOGISTICS_DAG_NODES como un DAG acíclico de 15 nodos en 3 ramas con orden topológico válido', () => {
+  it('valida LOGISTICS_DAG_NODES como un DAG acíclico de 19 nodos en 2 ramas (Logística y Proveedores) con orden topológico válido', () => {
     const result = validateDag(LOGISTICS_DAG_NODES);
 
     expect(result.isDag).toBe(true);
@@ -294,15 +294,18 @@ describe('DAG & Árbol de Logística (LOGISTICS_DAG_NODES)', () => {
     expect(result.cycleNodeIds).toEqual([]);
     expect(result.missingPrerequisites).toEqual([]);
     expect(result.duplicateIds).toEqual([]);
-    expect(result.topoOrder).toHaveLength(15);
-    expect(new Set(result.topoOrder).size).toBe(15);
+    expect(result.topoOrder).toHaveLength(19);
+    expect(new Set(result.topoOrder).size).toBe(19);
 
     const branches = new Set(LOGISTICS_DAG_NODES.map((n) => n.branch));
-    expect(branches).toEqual(new Set(['rutas_infra', 'biomas_zonas', 'flota_flujo']));
-    for (const branch of branches) {
-      expect(LOGISTICS_DAG_NODES.filter((n) => n.branch === branch)).toHaveLength(5);
-    }
-    expect(LOGISTICS_DAG_NODES.find((n) => n.id === 'prov_pollito')?.branch).toBe('biomas_zonas');
+    expect(branches).toEqual(new Set(['logistica', 'proveedores']));
+    expect(LOGISTICS_DAG_NODES.filter((n) => n.branch === 'logistica')).toHaveLength(10);
+    expect(LOGISTICS_DAG_NODES.filter((n) => n.branch === 'proveedores')).toHaveLength(9);
+    // Cada finca fija de zona (salvo Pollito, que se descubre con Carlitos) tiene su proveedor.
+    expect(
+      LOGISTICS_DAG_NODES.map((n) => n.revealsProducerId).filter(Boolean).sort(),
+    ).toEqual(['node_zone_desert', 'node_zone_meadow', 'node_zone_mountain', 'node_zone_swamp']);
+    expect(LOGISTICS_DAG_NODES.find((n) => n.id === 'prov_pollito')?.branch).toBe('proveedores');
     expect(LOGISTICS_DAG_NODES.find((n) => n.id === 'prov_pollito')?.tier).toBe(1);
 
     const pos = new Map<string, number>();
@@ -333,6 +336,12 @@ describe('DAG & Árbol de Logística (LOGISTICS_DAG_NODES)', () => {
       missingPrerequisites: [],
     });
 
+    // Un proveedor espera al hito de su zona (pradera: índice 1 = Hito 2)
+    const early = canUnlockLogisticsNode(['prov_pollito'], 'prov_pradera', 1000, 0);
+    expect(early.ok).toBe(false);
+    expect(early.reason).toContain('Hito 2');
+    expect(canUnlockLogisticsNode(['prov_pollito'], 'prov_pradera', 1000, 1).ok).toBe(true);
+
     expect(computeLogisticsEffects([])).toEqual({
       unlockRoad: false,
       unlockBridge: false,
@@ -356,7 +365,7 @@ describe('DAG & Árbol de Logística (LOGISTICS_DAG_NODES)', () => {
     expect(fullLog.shippingDiscountPct).toBeCloseTo(0.55, 6);
     expect(fullLog.biomeWearReductionPct).toBeCloseTo(0.65, 6);
     expect(fullLog.zoneValueBonusPct).toBeCloseTo(0.3, 6);
-    expect(fullLog.zoneDiscoveryTier).toBe(1);
+    expect(fullLog.zoneDiscoveryTier).toBe(0);
     expect(fullLog.qualityRetentionBonus).toBe(33);
     expect(fullLog.flowCapacityBonus).toBe(21);
     expect(fullLog.priceBonus).toBeCloseTo(3.5, 6);

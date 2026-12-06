@@ -44,11 +44,7 @@ const WEB_BRANCH_ORDER: WebBranchId[] = [
   'opsec_anon',
 ];
 
-const LOGISTICS_BRANCH_ORDER: LogisticsBranchId[] = [
-  'rutas_infra',
-  'biomas_zonas',
-  'flota_flujo',
-];
+const LOGISTICS_BRANCH_ORDER: LogisticsBranchId[] = ['logistica', 'proveedores'];
 
 interface DagTreeNodeView {
   id: string;
@@ -73,7 +69,7 @@ const STAGE_W = 264;
 const STAGE_H = 274;
 const ROOT_POS = { x: 132, y: 40 };
 const LANE_X: Record<0 | 1 | 2, number> = { 0: 46, 1: 132, 2: 218 };
-const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 40, 1: 132, 2: 224, 3: 256 };
+const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 40, 1: 132, 2: 224, 3: 316 };
 
 function getNodeStagePos(node: DagTreeNodeView): { x: number; y: number } {
   if (node.colSlot === 'root') {
@@ -159,7 +155,7 @@ const INTRO_SLIDES: ReadonlyArray<IntroSlide> = [
     title: 'How to Sell Mushrooms Online',
     stamp: 'PUEBLO CAPICÚA',
     accent: '#FACC15',
-    body: 'Pueblo Capicúa parece un rincón tranquilo... hasta que descubres que sus paladares pagan oro por hongos exóticos. Sin stock ni red logística, toca empezar desde el barrio.',
+    body: 'Pueblo Capicúa es un rincón tranquilo donde nadie ha oído hablar de hongos exóticos... todavía. Tu plan: venderlos en línea. Sin stock ni red logística, toca empezar desde el barrio.',
     drawArt: (ctx, w, h, sprites) => {
       ctx.fillStyle = '#090D16';
       ctx.fillRect(0, 0, w, h);
@@ -201,7 +197,7 @@ const INTRO_SLIDES: ReadonlyArray<IntroSlide> = [
     title: 'Carlitos & los "Brothers"',
     stamp: 'PIJAMA MORADA',
     accent: '#00FF66',
-    body: 'Tu socio técnico Carlitos no se quita su pijama morada de ponis ni para desplegar nodos en la Dark Web. "Habla, brothers: ya monté la tienda en línea, ustedes traigan los hongos."',
+    body: 'Tu socio técnico Carlitos no se quita su pijama morada de ponis ni para desplegar nodos en la Dark Web. "Brothers, ya monté la tienda en línea; ustedes traigan los hongos."',
     drawArt: (ctx, w, h, sprites) => {
       ctx.fillStyle = '#060B10';
       ctx.fillRect(0, 0, w, h);
@@ -239,7 +235,7 @@ const INTRO_SLIDES: ReadonlyArray<IntroSlide> = [
       ctx.fillStyle = '#140B06';
       ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('"¡Habla, brothers!"', 160, 37);
+      ctx.fillText('"Listo, brothers"', 160, 37);
       ctx.fillStyle = '#1E1410';
       ctx.fillRect(0, 108, w, 32);
     },
@@ -286,7 +282,7 @@ const INTRO_SLIDES: ReadonlyArray<IntroSlide> = [
     title: 'Buzones, Patrullas y Red',
     stamp: 'MODO [M]',
     accent: '#38BDF8',
-    body: 'El Oficial Vargas vigila los buzones del pueblo: rota envíos para no levantar sospechas. Luego abre el Mapa [M] y diseña rutas óptimas con Dijkstra, flujo máximo y Kruskal.',
+    body: 'Nadie en el pueblo sospecha nada, ni el Oficial Vargas, que solo hace su ronda. Cuando salga la primera noticia de tu imperio, la policía empezará a vigilar los buzones: rota envíos desde el principio. Luego abre el Mapa [M] y diseña rutas óptimas con Dijkstra, flujo máximo y Kruskal.',
     drawArt: (ctx, w, h, sprites) => {
       ctx.fillStyle = '#090E17';
       ctx.fillRect(0, 0, w, h);
@@ -1289,7 +1285,12 @@ export class ModalController {
     const canUnlock = (nodeId: string): DagUnlockCheck =>
       isWeb
         ? canUnlockWebNode(state.unlockedWebNodes, nodeId, state.budget)
-        : canUnlockLogisticsNode(state.unlockedLogisticsNodes, nodeId, state.budget);
+        : canUnlockLogisticsNode(
+            state.unlockedLogisticsNodes,
+            nodeId,
+            state.budget,
+            state.milestoneIndex,
+          );
     const unlockNode = (nodeId: string): void => {
       if (isWeb) {
         unlockWebUpgrade(state, nodeId);
@@ -1331,7 +1332,7 @@ export class ModalController {
       `
       : `
         <span class="hacker-prompt">&gt;_ LOGÍSTICA_OS // RUTAS_RED.DAG</span>
-        <span class="hacker-subtitle">Árbol de Logística (Rutas, Biomas y Flota) · Doble clic para desbloquear</span>
+        <span class="hacker-subtitle">Logística y Proveedores · Doble clic para desbloquear</span>
       `;
 
     const headerActions = document.createElement('div');
@@ -1376,9 +1377,9 @@ export class ModalController {
       const orderInfo = document.createElement('div');
       orderInfo.className = 'hacker-order-info';
       if (state.town.rawMushrooms > 0) {
-        orderInfo.innerHTML = `<strong>¡Habla brothers! Lote pendiente:</strong> ${state.town.rawMushrooms} hongos (${state.town.rawQuality}% cal.) listos para subir a la red.`;
+        orderInfo.innerHTML = `<strong>Lote pendiente, brothers:</strong> ${state.town.rawMushrooms} hongos (${state.town.rawQuality}% cal.) listos para subir a la red.`;
       } else {
-        orderInfo.innerHTML = `<strong>¡Todo subido, brothers!</strong> ${state.town.registeredOrders} paquetes esperando despacho en los buzones.`;
+        orderInfo.innerHTML = `<strong>Todo subido, brothers.</strong> ${state.town.registeredOrders} paquetes esperando despacho en los buzones.`;
       }
       orderBar.appendChild(orderInfo);
 
@@ -1470,9 +1471,10 @@ export class ModalController {
       positionTooltip(anchorEl.getBoundingClientRect());
     };
 
-    // 3. Grid de 3 Columnas Verticales
+    // 3. Una columna vertical por rama
     const columnsGrid = document.createElement('div');
     columnsGrid.className = 'hacker-columns-grid';
+    columnsGrid.style.gridTemplateColumns = `repeat(${branchOrder.length}, minmax(264px, 1fr))`;
 
     for (const branchId of branchOrder) {
       const meta = branchMeta[branchId];
@@ -1488,8 +1490,11 @@ export class ModalController {
 
       const treeStage = document.createElement('div');
       treeStage.className = 'hacker-col-tree';
+      const maxRow = Math.max(...branchNodes.map((n) => n.rowSlot));
+      const stageH = maxRow === 3 ? ROW_Y[3] + 44 : STAGE_H;
+      treeStage.style.height = `${stageH}px`;
 
-      const svg = this.buildColumnTreeSvg(branchNodes, unlockedSet, meta.accentColor);
+      const svg = this.buildColumnTreeSvg(branchNodes, unlockedSet, meta.accentColor, stageH);
       treeStage.appendChild(svg);
 
       for (const node of branchNodes) {
@@ -1640,13 +1645,14 @@ export class ModalController {
     branchNodes: DagTreeNodeView[],
     unlockedSet: ReadonlySet<string>,
     accentColor: string,
+    stageH: number,
   ): SVGSVGElement {
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'hacker-tree-svg');
-    svg.setAttribute('viewBox', `0 0 ${STAGE_W} ${STAGE_H}`);
+    svg.setAttribute('viewBox', `0 0 ${STAGE_W} ${stageH}`);
     svg.setAttribute('width', String(STAGE_W));
-    svg.setAttribute('height', String(STAGE_H));
+    svg.setAttribute('height', String(stageH));
 
     const branchMap = new Map(branchNodes.map((n) => [n.id, n]));
 

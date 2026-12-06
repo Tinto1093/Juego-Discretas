@@ -45,6 +45,7 @@ import {
   TOWN_AMBIENT_NPCS,
   TOWN_NODE_ID,
   ZONE_PRODUCER_DEFS,
+  MUSHROOM_SPECS,
   type NodeKind,
 } from './constants';
 import {
@@ -61,6 +62,7 @@ import {
 import {
   createInitialGameState,
   createPoliceOfficerFromTemplate,
+  pushNews,
   type CustomerReview,
   type GameState,
   type NetworkAnalysis,
@@ -985,17 +987,40 @@ export function deleteEdge(state: GameState, edgeId: EdgeId): boolean {
   return true;
 }
 
-function revealZoneProducersUpTo(state: GameState, maxMilestone: number): string[] {
-  const revealed: string[] = [];
+function pushLaunchNews(state: GameState): void {
+  pushNews(
+    state,
+    'launch',
+    'Nace MyShrooms.net',
+    'Una tienda en línea empezó a vender hongos Caquita en Pueblo Capicúa. La policía ya abrió un expediente.',
+  );
+}
+
+function pushPoliceNews(state: GameState): void {
+  pushNews(
+    state,
+    'police_alert',
+    '¡La policía va tras la pista!',
+    'El Oficial Vargas relaciona los paquetes de los buzones con los hongos. Rota envíos y baja el ritmo.',
+  );
+}
+
+/** Noticia la primera vez que la red vende una variedad nueva (Caquita la cubre el lanzamiento). */
+function pushVarietyNews(state: GameState): void {
   for (const def of ZONE_PRODUCER_DEFS) {
-    if (def.unlockMilestone > maxMilestone) continue;
-    const node = getNodeById(state, def.id);
-    if (node && !node.discovered) {
-      node.discovered = true;
-      revealed.push(node.label);
-    }
+    if (def.variety === 'caquita') continue;
+    const flowing = state.edges.some(
+      (e) => e.from === def.id && (state.analysis.edgeFlows.get(e.id) ?? 0) > 0,
+    );
+    if (!flowing) continue;
+    const spec = MUSHROOM_SPECS[def.variety];
+    pushNews(
+      state,
+      `variety_${def.variety}`,
+      `Nuevo producto: hongos ${spec.name}`,
+      `El imperio ya vende hongos ${spec.name} traídos de ${def.label}.`,
+    );
   }
-  return revealed;
 }
 
 export function discoverPollitoFarm(state: GameState): ActionValidation {
@@ -1038,7 +1063,12 @@ export function unlockWebUpgrade(state: GameState, nodeId: string): ActionValida
 }
 
 export function unlockLogisticsUpgrade(state: GameState, nodeId: string): boolean {
-  const check = canUnlockLogisticsNode(state.unlockedLogisticsNodes, nodeId, state.budget);
+  const check = canUnlockLogisticsNode(
+    state.unlockedLogisticsNodes,
+    nodeId,
+    state.budget,
+    state.milestoneIndex,
+  );
   if (!check.ok) {
     state.statusMessage = check.reason ?? 'No se pudo desbloquear la mejora logística.';
     return false;
@@ -1065,15 +1095,18 @@ export function unlockLogisticsUpgrade(state: GameState, nodeId: string): boolea
     }
   }
 
-  const discoveryTier = node.effects.zoneDiscoveryTier ?? 0;
-  if (discoveryTier > 0) {
-    newlyDiscovered.push(...revealZoneProducersUpTo(state, discoveryTier));
+  if (node.revealsProducerId) {
+    const producer = getNodeById(state, node.revealsProducerId);
+    if (producer && !producer.discovered) {
+      producer.discovered = true;
+      newlyDiscovered.push(producer.label);
+    }
   }
 
   state.analysis = evaluateNetwork(state);
   state.statusMessage =
     newlyDiscovered.length > 0
-      ? `Logística "${node.label}" desbloqueada (-$${node.cost}). Zonas descubiertas: ${newlyDiscovered.join(', ')}.`
+      ? `Logística "${node.label}" desbloqueada (-$${node.cost}). Proveedor nuevo en el mapa: ${newlyDiscovered.join(', ')}.`
       : `Logística "${node.label}" desbloqueada (-$${node.cost}).`;
   return true;
 }
@@ -1339,10 +1372,10 @@ export function buildNpcDialogue(
       subtitle: 'Dev peruano · Pijama Pony',
       spriteId: 'char_carlitos',
       text: !pollitoDiscovered
-        ? '¡Habla brothers! Ya tenemos Pueblo Capicúa listo, pero nos falta un proveedor barato. Conozco una finca en el bosque oeste con hongos Caquita: la de Polla Joven. También hay variedades Enigma, Picantes, Brillosos y Alpinos en otros biomas.'
+        ? 'Brothers, la tienda ya está montada, pero nos falta un proveedor barato. Conozco una finca en el bosque oeste con hongos Caquita: la de Polla Joven. También hay variedades Enigma, Picantes, Brillosos y Alpinos en otros biomas.'
         : hasRaw
-          ? '¡Habla brothers! Qué buen lote trajiste, brothers. Sube esos pedidos a la tienda y repártelos por distintos buzones de Pueblo Capicúa para no levantar sospecha.'
-          : '¡Qué pasa brothers! Ya tienes marcada la Finca de Polla Joven en el Mapa [M]. Conecta Proveedores (Caquita, Enigma, Picantes, Brillosos o Alpinos) -> Secadero -> Empaque -> Pueblo Capicúa.',
+          ? 'Qué buen lote trajiste, brothers. Sube esos pedidos a la tienda y repártelos por distintos buzones de Pueblo Capicúa para no levantar sospecha.'
+          : 'Ya tienes marcada la Finca de Polla Joven en el Mapa [M], brothers. Conecta Proveedores (Caquita, Enigma, Picantes, Brillosos o Alpinos) -> Secadero -> Empaque -> Pueblo Capicúa.',
       options,
     };
   }
@@ -1352,9 +1385,9 @@ export function buildNpcDialogue(
     let text: string;
     if (ambient.id === 'sofia' && state.town.restaurantInaugurated) {
       text =
-        '¡Por fin abrió el Restaurante Gourmet! Ese risotto de hongos certificados merece 5 estrellas y columna en el periódico.';
+        '¡Por fin abrió el Restaurante Gourmet! El menú merece 5 estrellas y columna en el periódico.';
     } else if (ambient.id === 'don_fabio' && state.reputation >= 3.5) {
-      text = `Todo el pueblo habla de tu marca (${state.reputation.toFixed(1)}★). Hasta el alcalde preguntó dónde venden esos "adaptógenos".`;
+      text = `Todo el pueblo habla de tu marca (${state.reputation.toFixed(1)}★). Hasta el alcalde preguntó qué es lo que vendes.`;
     } else if (ambient.id === 'dona_marta' && state.town.suspicion >= 60) {
       text =
         '¡Ojo mijo! El Oficial Vargas anda mirando hasta debajo de los buzones. Baja el ritmo o rota de esquina.';
@@ -1376,14 +1409,16 @@ export function buildNpcDialogue(
   const susp = state.town.suspicion;
   const highHouseHeat = state.town.houseHeat >= 50;
   const anyAlert = state.town.officers.some((o) => o.alertState === 'alert');
-  const text =
-    anyAlert || susp >= 75
-      ? 'Oficial Vargas: "Tenemos reportes de entregas clandestinas y movimiento sospechoso. Un paso en falso y decomisamos el lote."'
+  const knowsAboutMushrooms = state.news.length > 0;
+  const text = !knowsAboutMushrooms
+    ? 'Oficial Vargas: "Todo tranquilo por el pueblo. Aquí nunca pasa nada."'
+    : anyAlert || susp >= 75
+      ? 'Oficial Vargas: "Tenemos reportes de entregas clandestinas de hongos. Un paso en falso y decomisamos el lote."'
       : highHouseHeat
         ? 'Oficial Vargas: "Mucho entra y sale por esa casa del Barrio Norte últimamente. Andamos haciendo ronda por la cuadra."'
         : susp >= 35
           ? 'Oficial Vargas: "Andan usando demasiado el mismo buzón últimamente. Estamos vigilando las esquinas."'
-          : 'Oficial Vargas: "Todo tranquilo por el pueblo. Si ves paquetes raros en los buzones avísame."';
+          : 'Oficial Vargas: "Salió en las noticias eso de los hongos por internet. Si ves paquetes raros en los buzones, avísame."';
 
   return {
     npcId: 'police',
@@ -1414,7 +1449,7 @@ export function registerOrderWithCarlitos(state: GameState): ActionValidation {
   state.town.registeredQuality = state.town.rawQuality || POLLITO_BASE_QUALITY;
   state.town.rawMushrooms = 0;
   state.town.rawQuality = 0;
-  state.statusMessage = `¡Listo brothers! Carlitos subió ${state.town.registeredOrders} paquetes (${state.town.registeredQuality}%). Úsalos en algún buzón.`;
+  state.statusMessage = `Carlitos: "Listo, brothers: ya hay ${state.town.registeredOrders} paquetes en la tienda (${state.town.registeredQuality}%)." Úsalos en algún buzón.`;
   return { ok: true };
 }
 
@@ -1487,6 +1522,7 @@ export function dispatchFromMailbox(
       text: `¡Decomisamos ese paquete en ${mb.name}! Si repites tanto el mismo buzón nos das papaya. Multa: -$${fine}.`,
       options: [{ id: 'close', label: 'Entendido', action: 'close' }],
     };
+    pushPoliceNews(state);
     const reason = `Decomiso en ${mb.name} (-$${fine}). Rota entre buzones.`;
     state.statusMessage = reason;
     return { ok: false, reason };
@@ -1510,6 +1546,7 @@ export function dispatchFromMailbox(
   state.town.manualDispatches += 1;
   state.town.registeredOrders = 0;
   state.town.registeredQuality = 0;
+  pushLaunchNews(state);
 
   const review = evaluateQualityReview(
     effectiveQuality,
@@ -1737,6 +1774,10 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
     }
   }
 
+  if (delivered > 0 || autoSoldOrders > 0) pushLaunchNews(state);
+  if (delivered > 0) pushVarietyNews(state);
+  if (state.town.suspicion >= 75) pushPoliceNews(state);
+
   const networkGrossRevenue = Math.round(delivered * state.analysis.marginPerUnit);
   const revenue = networkGrossRevenue + autoRevenue - tollsPaid;
 
@@ -1783,12 +1824,17 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
         state.milestoneIndex += 1;
         state.milestoneStreak = 0;
         milestoneAdvanced = true;
-        const newlyDiscovered = revealZoneProducersUpTo(state, state.milestoneIndex);
         const nextMilestone = MILESTONES[state.milestoneIndex];
-        state.statusMessage =
-          newlyDiscovered.length > 0
-            ? `¡${nextMilestone.name} desbloqueado! Nuevas fincas descubiertas: ${newlyDiscovered.join(', ')}.`
-            : `¡${nextMilestone.name} desbloqueado! Nueva meta: ${nextMilestone.demand} uds/ciclo.`;
+        const newProviders = ZONE_PRODUCER_DEFS.some((d) => d.unlockMilestone === state.milestoneIndex);
+        pushNews(
+          state,
+          `milestone_${state.milestoneIndex}`,
+          `El imperio crece: ${nextMilestone.name}`,
+          `La demanda sube a ${nextMilestone.demand} uds/ciclo.${newProviders ? ' Hay proveedores nuevos en Logística [L].' : ''}`,
+        );
+        state.statusMessage = newProviders
+          ? `¡${nextMilestone.name} desbloqueado! Hay proveedores nuevos para contratar en Logística [L] › Proveedores.`
+          : `¡${nextMilestone.name} desbloqueado! Nueva meta: ${nextMilestone.demand} uds/ciclo.`;
       } else {
         state.milestoneCompleted = true;
       }
