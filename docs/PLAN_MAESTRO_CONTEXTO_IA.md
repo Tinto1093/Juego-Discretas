@@ -17,7 +17,7 @@
 5. **Invariantes Técnicos que NO se Pueden Romper:**
    - `src/core/graph/` es **100% puro** (cero imports de `DOM`, `window`, `document`, `Canvas` o estado de UI).
    - No romper las APIs públicas de `Graph`, `runDijkstra`, `runKruskalMST`, `runEdmondsKarp`, `validateDag`, `canUnlockDagNode` ni `aggregateDagEffects`.
-   - Mantener los **29 tests unitarios actuales** pasando siempre (`npm test`).
+   - Mantener los **51 tests unitarios actuales** pasando siempre (`npm test`).
    - En `src/main.ts`, conservar `e.preventDefault()` al pulsar `Alt` y `Tab`, y el reseteo de `altHeld` / teclas de movimiento en `window.blur` (evita que Windows robe foco al menú del navegador).
    - En `src/ui/styles.css`, `.kpi-label` **NO** debe tener `text-transform: uppercase` para no distorsionar la notación matemática (`δ(s,t)` no debe volverse `Δ(S,T)`, ni `|f*|` volverse `|F*|`).
 6. **Workflow y Skills del Workspace (`.agents/`):**
@@ -49,7 +49,7 @@ Todo el juego maneja una **parodia cómica con doble fachada** (*"Hongos Gourmet
 
 ---
 
-## 3. Arquitectura Real Ya Implementada (Fase 1 Completa · 29/29 Tests)
+## 3. Arquitectura Real Ya Implementada (Fase 1 + Pulido UI/Personaje · 51/51 Tests)
 
 ### 3.1 Árbol Actual del Proyecto
 ```text
@@ -58,7 +58,8 @@ c:\Proyectos\web-juego-matematicas-discretas\
 │   ├── rules/workflow.md               # Regla de workflow con ponytail (full) y skills locales
 │   └── skills/                         # find-skills, skill-inspector, ponytail, vitest, vite, game-engine
 ├── docs/
-│   └── PLAN_MAESTRO_CONTEXTO_IA.md     # Este documento
+│   ├── modelo.md                       # Modelo matemático formal
+│   └── PLAN_MAESTRO_CONTEXTO_IA.md     # Este documento (y AGENTS.md en la raíz como memoria rápida)
 ├── index.html                          # Punto de entrada HTML (#app, #game-canvas, #hud-root)
 ├── package.json                        # Scripts: dev, build, preview, test, test:watch
 ├── tsconfig.json
@@ -77,10 +78,13 @@ c:\Proyectos\web-juego-matematicas-discretas\
 │   │   ├── constants.ts                # Constantes de mapa, hitos, nodos, aristas, calidad y reputación
 │   │   ├── map.ts                      # Mapa fijo del Valle (Hito 1) + muestreo de pesos de aristas
 │   │   ├── state.ts                    # GameState (3 vistas, TownState, InteriorState, reseñas, DAG, análisis)
-│   │   ├── webTree.ts                  # Definición del DAG web de Carlitos (3 ramas, 10 nodos)
+│   │   ├── webTree.ts                  # Definición del DAG web de Carlitos (4 ramas, 19 nodos estilo hacker)
 │   │   ├── engine.ts                   # Colocación/borrado, evaluateNetwork(), calidad, reseñas y ciclos
-│   │   ├── town.ts                     # Mapa 26×20 del pueblo, colisiones WASD y ciclo manual inicial
-│   │   └── interiors.ts                # Salas 10×7 caminables para edificios y nodos de la red
+│   │   ├── town.ts                     # Mapa 26×20 del pueblo, colisiones WASD, buzones y ciclo manual
+│   │   ├── interiors.ts                # Salas 10×7 caminables para edificios y nodos de la red
+│   │   ├── missions.ts                 # Tracker de misión paso a paso (6 etapas)
+│   │   ├── characterMood.ts            # Estado emocional + adaptación hedónica (dinero y fama)
+│   │   └── debug.ts                    # Utilidades de depuración
 │   ├── render/                         # RENDERIZADO CANVAS 2D
 │   │   ├── spriteRegistry.ts           # Carga opcional ./sprites/<id>.png (16×16) + 18 placeholders
 │   │   ├── camera.ts                   # Zoom al cursor (0.55..2.4), pan y fitWorld
@@ -88,19 +92,21 @@ c:\Proyectos\web-juego-matematicas-discretas\
 │   │   ├── renderer.ts                 # Vista Red Completa (mapa, aristas animadas, nodos, preview)
 │   │   ├── altOverlay.ts               # Capa Alt · Visión de Grafos (δ(s,t), (S*,T*), f/c, badges S*/T*)
 │   │   ├── townRenderer.ts             # Vista Pueblo con cámara centrada en el jugador y prompts [E]
-│   │   └── interiorRenderer.ts         # Vista Interior 10×7 con estaciones interactivas
+│   │   ├── interiorRenderer.ts         # Vista Interior 10×7 con estaciones interactivas
+│   │   └── characterPortrait.ts        # Retrato pixel-art dinámico según rasgos/ánimo [F]
 │   └── ui/                             # INTERFAZ HTML SUPERPUESTA
-│       ├── hud.ts                      # Barra superior (KPIs, vistas, racha) + barra de herramientas 1..6
-│       ├── modals.ts                   # Modal PC de Carlitos (Árbol Web DAG + feed de reseñas)
-│       └── styles.css                  # Paleta papel Mini Metro (#F5F2EB / #FBF9F5 / #D8D2C5)
+│       ├── hud.ts                      # HUD minimalista (Dinero/Rep/Sospecha, minimapa [M], misiones)
+│       ├── modals.ts                   # PC de Carlitos (Árbol Hacker DAG), Menú [F] y Grafos [G]
+│       └── styles.css                  # Tema oscuro/recto (border-radius: 0) y estilos del árbol hacker
 └── tests/
     ├── graph/
-    │   ├── dijkstra.test.ts            # 5 tests
-    │   ├── kruskal.test.ts             # 4 tests
-    │   ├── edmondsKarp.test.ts         # 3 tests (incluye invarianza de corte mínimo)
-    │   └── dag.test.ts                 # 6 tests (Kahn, ciclos, prerrequisitos y bonos)
+    │   ├── dijkstra.test.ts            # Tests de camino mínimo
+    │   ├── kruskal.test.ts             # Tests de MST
+    │   ├── edmondsKarp.test.ts         # Tests de flujo máximo y corte mínimo
+    │   ├── dag.test.ts                 # Tests de Kahn, ciclos, prerrequisitos y bonos
+    │   └── modelo.test.ts              # Validación del modelo matemático
     └── simulation/
-        └── qualityAndTown.test.ts      # 11 tests (calidad, quejas, pueblo, interiores, webTree)
+        └── qualityAndTown.test.ts      # Tests de calidad, quejas, pueblo, interiores, webTree y ánimo
 ```
 
 ### 3.2 Contratos Matemáticos Implementados (`src/core/graph/`)
@@ -138,10 +144,11 @@ c:\Proyectos\web-juego-matematicas-discretas\
   - Multiplicador al precio base (`BASE_SALE_PRICE = 14`): `<40% → ×0.65`, `<60% → ×0.85`, `<75% → ×1.0`, `<90% → ×1.15`, `≥90% → ×1.35`.
 - **Reputación (`1.0★..5.0★`, inicia en `2.0★`):**
   - En entregas manuales o ciclos de red con calidad `<65%` se generan **quejas** (`isComplaint: true`, `1★–2★`) que bajan reputación; calidades altas generan reseñas de `4★–5★` que la suben.
-- **Árbol Web de Carlitos (`src/simulation/webTree.ts`, 10 nodos en 3 ramas):**
-  - **Tienda / UX:** `ux_catalog` (`$45`), `ux_reviews` (`$80`), `ux_gourmet` (`$140`).
-  - **OpSec / Cripto:** `op_alias` (`$50`), `op_pgp` (`$90`), `op_escrow` (`$135`).
-  - **Logística / Grafos:** `log_routing` (`$55`), `log_packaging` (`$95`), `log_coldchain` (`$110`), `log_automesh` (`$160`).
+- **Árbol Web de Carlitos (`src/simulation/webTree.ts`, 19 nodos en 4 ramas con estética hacker):**
+  - **Dark Web → Clearnet (`dark_clearnet`):** transición desde la Dark Web hasta salir a la web pública.
+  - **Lavado y Fachadas (`cripto_lavado`):** nodos de blanqueo y cobertura fiscal.
+  - **OpSec y Anonimato (`opsec_anon`):** alias, PGP, custodia y mitigación de sospecha.
+  - **Logística y Grafos (`logistica_red`):** ruteo, empaque, cadena de frío y automatización de red.
 - **Hitos de Demanda (`computeMilestoneDemand`):** $D_n = 2 D_{n-1} + 10$ → **`20, 50, 110, 230`**, requiriendo racha de `3` ciclos sostenidos (`MILESTONE_STREAK_TARGET = 3`).
 
 ---
@@ -284,7 +291,7 @@ git clone https://github.com/Tinto1093/Juego-Discretas.git
 cd Juego-Discretas
 npm install
 npm run dev      # Servidor local Vite (http://localhost:5173/)
-npm test         # Suite Vitest (29 tests actualmente)
+npm test         # Suite Vitest (51 tests actualmente)
 npm run build    # Typecheck tsc --noEmit + bundle Vite en dist/
 ```
 
