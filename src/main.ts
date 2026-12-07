@@ -801,7 +801,7 @@ function getMovementVector(): { dx: number; dy: number } {
 }
 
 function frame(now: number): void {
-  const dt = Math.min(0.1, (now - lastTime) / 1000);
+  const dt = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
   lastTime = now;
 
   if (!state.paused) {

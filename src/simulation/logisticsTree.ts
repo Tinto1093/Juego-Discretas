@@ -62,7 +62,7 @@ export const LOGISTICS_BRANCH_META: Record<LogisticsBranchId, LogisticsBranchMet
   proveedores: {
     id: 'proveedores',
     name: 'Proveedores',
-    accentColor: '#34D399',
+    accentColor: '#818CF8',
   },
 };
 

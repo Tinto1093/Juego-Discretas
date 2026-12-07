@@ -218,7 +218,7 @@ export class TownRenderer {
       this.drawMailboxLetters(ctx, mb.col * ts, mb.row * ts, ts, getMailboxLetters(elapsedSec, idx, mailboxes.length));
     });
     if (mailboxes.length > 0) {
-      const visit = Math.floor(elapsedSec / MAILMAN_VISIT_SEC) % mailboxes.length;
+      const visit = Math.floor(Math.max(0, elapsedSec) / MAILMAN_VISIT_SEC) % mailboxes.length;
       const mb = mailboxes[visit];
       this.drawMailman(ctx, mb.col * ts + ts * 0.7, mb.row * ts + ts * 0.35, ts, elapsedSec);
     }

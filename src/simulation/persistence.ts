@@ -552,7 +552,7 @@ export function loadGameState(
       carlitosPcOpen: false,
       graphModalOpen: false,
       characterMenuOpen: false,
-      introOpen: false,
+      introOpen: !introSeen,
       introSeen,
       debugMode: typeof saved.debugMode === 'boolean' ? saved.debugMode : base.debugMode,
       settings: {

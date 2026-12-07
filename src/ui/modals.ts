@@ -15,7 +15,6 @@ import {
   LOGISTICS_BRANCH_META,
   LOGISTICS_DAG_NODES,
   canUnlockLogisticsNode,
-  computeLogisticsEffects,
   getLogisticsNodeImagePath,
   type LogisticsBranchId,
   type LogisticsUpgradeEffects,
@@ -26,6 +25,7 @@ import {
   WEB_BRANCH_META,
   WEB_DAG_NODES,
   canUnlockWebNode,
+  computeCombinedProgressionEffects,
   computeWebEffects,
   getWebNodeImagePath,
   type WebBranchId,
@@ -66,11 +66,11 @@ interface DagBranchMetaView {
   accentColor: string;
 }
 
-const STAGE_W = 264;
-const STAGE_H = 274;
-const ROOT_POS = { x: 132, y: 40 };
-const LANE_X: Record<0 | 1 | 2, number> = { 0: 46, 1: 132, 2: 218 };
-const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 40, 1: 132, 2: 224, 3: 316 };
+const STAGE_W = 210;
+const STAGE_H = 236;
+const ROOT_POS = { x: 105, y: 34 };
+const LANE_X: Record<0 | 1 | 2, number> = { 0: 36, 1: 105, 2: 174 };
+const ROW_Y: Record<0 | 1 | 2 | 3, number> = { 0: 34, 1: 108, 2: 182, 3: 256 };
 
 function getNodeStagePos(node: DagTreeNodeView): { x: number; y: number } {
   if (node.colSlot === 'root') {
@@ -1103,7 +1103,19 @@ export class ModalController {
       this.update(state);
     };
 
-    actionRow.append(fitBtn, resetBtn);
+    const introBtn = document.createElement('button');
+    introBtn.type = 'button';
+    introBtn.className = 'btn';
+    introBtn.textContent = 'Ver Intro';
+    introBtn.onclick = () => {
+      introBtn.blur();
+      state.paused = false;
+      state.introOpen = true;
+      this.introSlideIndex = 0;
+      this.update(state);
+    };
+
+    actionRow.append(fitBtn, introBtn, resetBtn);
   return [optsList, actionRow];
   }
 
@@ -1372,7 +1384,7 @@ export class ModalController {
       selectedId = firstAvail?.id ?? nodes[0].id;
     }
 
-    // 1. Top Terminal Header con selector de pestaña Web / Logística
+    // 1. Top Terminal Header
     const header = document.createElement('div');
     header.className = 'hacker-header';
 
@@ -1507,7 +1519,7 @@ export class ModalController {
       positionTooltip(anchorEl.getBoundingClientRect());
     };
 
-    // 3. Una columna vertical por rama
+    // 3. Una columna vertical por rama (4 columnas separadas)
     const columnsGrid = document.createElement('div');
     columnsGrid.className = 'hacker-columns-grid';
 
@@ -1525,8 +1537,8 @@ export class ModalController {
 
       const treeStage = document.createElement('div');
       treeStage.className = 'hacker-col-tree';
-      const maxRow = Math.max(...branchNodes.map((n) => n.rowSlot));
-      const stageH = maxRow === 3 ? ROW_Y[3] + 44 : STAGE_H;
+      const maxRow = Math.max(...branchNodes.map((n) => n.rowSlot)) as 0 | 1 | 2 | 3;
+      const stageH = maxRow === 3 ? ROW_Y[3] + 38 : STAGE_H;
       treeStage.style.height = `${stageH}px`;
 
       const svg = this.buildColumnTreeSvg(branchNodes, unlockedSet, meta.accentColor, stageH);
@@ -1663,14 +1675,13 @@ export class ModalController {
 
     // 4. Barra / Terminal Inferior Compacta
     const selectedNode = nodes.find((n) => n.id === selectedId) ?? nodes[0];
-    const selectedIsWeb = isWebNode(selectedNode.id);
     this.pcDialog.appendChild(
       this.createHackerTerminalBar(
         state,
-        selectedIsWeb ? 'web' : 'logistics',
+        isWeb,
         selectedNode,
         unlockedSet,
-        selectedIsWeb ? WEB_DAG_NODES.length : LOGISTICS_DAG_NODES.length,
+        nodes.length,
         canUnlock(selectedNode.id),
         () => unlockNode(selectedNode.id),
       ),
@@ -1720,34 +1731,36 @@ export class ModalController {
 
   private createHackerTerminalBar(
     state: GameState,
-    mode: 'web' | 'logistics',
+    isWeb: boolean,
     node: DagTreeNodeView,
     unlockedSet: ReadonlySet<string>,
     totalNodes: number,
     check: DagUnlockCheck,
     onUnlock: () => void,
   ): HTMLElement {
-    const isWeb = mode === 'web';
     const isUnlocked = unlockedSet.has(node.id);
-    let bonusesText = '';
-    if (isWeb) {
-      const effects = computeWebEffects(state.unlockedWebNodes);
-      bonusesText = `+$${effects.priceBonus.toFixed(1)} precio · -${Math.round(effects.shippingDiscountPct * 100)}% envío · +${effects.qualityRetentionBonus}% cal.`;
-    } else {
-      const effects = computeLogisticsEffects(state.unlockedLogisticsNodes);
-      const infraUnlocked = [
-        effects.unlockRoad ? 'Carretera' : null,
-        effects.unlockBridge ? 'Puente' : null,
-        effects.unlockDrone ? 'Dron' : null,
-      ]
-        .filter(Boolean)
-        .join('/');
-      bonusesText = `-${Math.round(effects.shippingDiscountPct * 100)}% envío · -${Math.round(effects.biomeWearReductionPct * 100)}% desgaste · +${effects.flowCapacityBonus} cap.${infraUnlocked ? ` · ${infraUnlocked}` : ''}`;
-    }
+    const effects = computeCombinedProgressionEffects(
+      state.unlockedWebNodes,
+      state.unlockedLogisticsNodes,
+    );
+    const infraUnlocked = [
+      effects.unlockRoad ? 'Carretera' : null,
+      effects.unlockBridge ? 'Puente' : null,
+      effects.unlockDrone ? 'Dron' : null,
+    ]
+      .filter(Boolean)
+      .join('/');
+    const bonusesText = [
+      `+$${effects.priceBonus.toFixed(1)} precio`,
+      `-${Math.round(effects.shippingDiscountPct * 100)}% envío`,
+      `+${effects.qualityRetentionBonus}% cal.`,
+      `+${effects.flowCapacityBonus} cap.`,
+      infraUnlocked || null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
-    const unlockedCount = isWeb
-      ? state.unlockedWebNodes.length
-      : state.unlockedLogisticsNodes.length;
+    const unlockedCount = unlockedSet.size;
 
     const bar = document.createElement('div');
     bar.className = 'hacker-terminal-bar';
