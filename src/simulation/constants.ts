@@ -27,7 +27,7 @@ export const MILESTONES: MilestoneSpec[] = [
   { level: 4, name: 'Hito 4 · Cumbre', biomeLabel: 'Cumbre (Drones S* -> T*)', demand: computeMilestoneDemand(4) },
 ];
 
-export type NodeKind = 'source' | 'dryer' | 'packer' | 'market';
+export type NodeKind = 'source' | 'dryer' | 'packer' | 'market' | 'laundry';
 
 export const TOWN_NODE_ID = 'node_town';
 export const POLLITO_NODE_ID = 'node_pollito';
@@ -73,6 +73,14 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     cost: 40,
     stage: 3,
     accentColor: '#C83E3B',
+  },
+  laundry: {
+    kind: 'laundry',
+    name: 'Fachada',
+    shortLabel: 'LAV',
+    cost: 85,
+    stage: 4,
+    accentColor: '#7C3AED',
   },
 };
 
@@ -313,6 +321,16 @@ export const TOLL_PER_BIOME_CROSSING = 2;
 export const TOLL_ROAD_FEE = 2;
 export const TOLL_BRIDGE_FEE = 3;
 export const AUTO_MARKET_BASE_DRAIN = 2;
+
+export const CRYPTO_DAG_GATEWAY_NODE_ID = 'ml_wallets';
+export const CRYPTO_REVENUE_SHARE = 0.7;
+export const LAUNDRY_BASE_CAPACITY = 60;
+export const LAUNDRY_CAPACITY_STEP = 25;
+export const LAUNDRY_BASE_FEE = 0.12;
+export const LAUNDRY_FEE_STEP = 0.03;
+export const MIN_LAUNDRY_FEE = 0.02;
+export const KRUSKAL_EFFICIENCY_THRESHOLD = 75;
+export const KRUSKAL_MARGIN_BONUS_MULTIPLIER = 1.1;
 
 export const POLLITO_BASE_QUALITY = 30;
 export const DRYER_BASE_QUALITY_BONUS = 25;

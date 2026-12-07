@@ -3,8 +3,9 @@ import { renderCharacterPortrait } from '../render/characterPortrait';
 import type { SpriteId, SpriteRegistry } from '../render/spriteRegistry';
 import { getActiveMission } from '../simulation/missions';
 import { computeCharacterMood } from '../simulation/characterMood';
-import { MILESTONES, getDayNumber } from '../simulation/constants';
+import { KRUSKAL_EFFICIENCY_THRESHOLD, MILESTONES, getDayNumber } from '../simulation/constants';
 import {
+  canPayWithCryptoForWebNode,
   getEffectiveEdgeCapacity,
   getNodeById,
   registerOrderWithCarlitos,
@@ -566,6 +567,9 @@ export class ModalController {
     const sig = [
       mode,
       state.budget,
+      state.hotCrypto,
+      state.cryptoEnabled,
+      state.milestoneIndex,
       state.reputation.toFixed(2),
       state.town.rawMushrooms,
       state.town.rawQuality,
@@ -596,9 +600,11 @@ export class ModalController {
       'open',
       state.nodes.length,
       state.edges.length,
+      state.milestoneIndex,
       analysis.maxFlow,
       analysis.shortestPathDistance,
       analysis.infraEfficiencyPct ?? 'null',
+      analysis.kruskalBonusActive,
       state.unlockedWebNodes.join(','),
       state.unlockedLogisticsNodes.join(','),
       state.altLocked,
@@ -623,6 +629,8 @@ export class ModalController {
       this.charMenuTab,
       this.resetArmed,
       state.budget,
+      state.hotCrypto,
+      state.cryptoEnabled,
       state.reputation.toFixed(2),
       state.town.suspicion,
       state.town.rawMushrooms,
@@ -917,6 +925,15 @@ export class ModalController {
         { sprite: null, glyph: '⟿', name: 'Rutas', qty: state.edges.length, note: 'Senderos y vías' },
         { sprite: null, glyph: '$', name: 'Dinero', qty: state.budget, note: 'Presupuesto' },
       ];
+      if (state.cryptoEnabled || state.hotCrypto > 0) {
+        slots.push({
+          sprite: null,
+          glyph: '₿',
+          name: 'Cripto caliente',
+          qty: state.hotCrypto,
+          note: state.cryptoEnabled ? 'Pendiente de lavar en Fachadas' : 'Activa Wallets en PC',
+        });
+      }
       const SLOT_COUNT = 16;
 
       const invBody = document.createElement('div');
@@ -975,7 +992,7 @@ export class ModalController {
       ['Alt', 'Mostrar capa de Grafos'],
       ['L', 'Árbol de Progresión'],
       ['E en la cama', 'Dormir (de 20:00 a 6:00)'],
-      ['1–4 / 0, S', 'Herramientas en Red'],
+      ['1–5 / 0, S', 'Herramientas en Red'],
       ['Esc', 'Cerrar menú / Salir de interior'],
     ];
     for (const [key, desc] of bindings) {
@@ -1252,7 +1269,15 @@ export class ModalController {
           <strong>${analysis.infraEfficiencyPct !== null ? `${analysis.infraEfficiencyPct}%` : '—'}</strong>
         </div>
         <div class="graph-bar-track"><div class="graph-bar-fill blue" style="width:${mstPct}%"></div></div>
-        <div class="graph-stat-meta">Peso construido: ${analysis.totalBuiltWeight.toFixed(1)} · MST teórico: ${analysis.theoreticalMstWeight.toFixed(1)}</div>
+        <div class="graph-stat-meta">Peso construido: ${analysis.totalBuiltWeight.toFixed(1)} · MST teórico: ${analysis.theoreticalMstWeight.toFixed(1)}${
+          state.milestoneIndex >= 1
+            ? ` · ${
+                analysis.kruskalBonusActive
+                  ? `Bono +10% margen ACTIVO (≥${KRUSKAL_EFFICIENCY_THRESHOLD}%)`
+                  : `Meta bono +10% margen: ≥${KRUSKAL_EFFICIENCY_THRESHOLD}%`
+              }`
+            : ''
+        }</div>
       </div>
 
       <div class="graph-stat-card">
@@ -1336,9 +1361,13 @@ export class ModalController {
       ...LOGISTICS_BRANCH_META,
     };
     const unlockedSet = new Set([...state.unlockedWebNodes, ...state.unlockedLogisticsNodes]);
+    const getAvailableFunds = (nodeId: string): number =>
+      isWebNode(nodeId) && canPayWithCryptoForWebNode(nodeId)
+        ? state.budget + state.hotCrypto
+        : state.budget;
     const canUnlock = (nodeId: string): DagUnlockCheck =>
       isWebNode(nodeId)
-        ? canUnlockWebNode(state.unlockedWebNodes, nodeId, state.budget)
+        ? canUnlockWebNode(state.unlockedWebNodes, nodeId, getAvailableFunds(nodeId))
         : canUnlockLogisticsNode(
             state.unlockedLogisticsNodes,
             nodeId,
@@ -1482,15 +1511,17 @@ export class ModalController {
         )
         .join('');
 
+      const availFunds = getAvailableFunds(node.id);
+      const acceptsCrypto = isWebNode(node.id) && canPayWithCryptoForWebNode(node.id);
       const statusText = isUnlocked
         ? '✓ ACTIVO'
         : check.ok
-          ? `$${node.cost} · Disponible (doble clic)`
+          ? `$${node.cost}${acceptsCrypto ? ' (acepta ₿)' : ''} · Disponible (doble clic)`
           : check.missingPrerequisites.length > 0
             ? `$${node.cost} · Requiere mejoras previas`
-            : state.budget >= node.cost
+            : availFunds >= node.cost
               ? `$${node.cost} · ${check.reason ?? 'Bloqueado'}`
-              : `$${node.cost} · Faltan $${node.cost - state.budget}`;
+              : `$${node.cost} · Faltan $${node.cost - availFunds}`;
 
       tooltip.style.borderColor = meta.accentColor;
       tooltip.innerHTML = `
@@ -1752,6 +1783,14 @@ export class ModalController {
     const bar = document.createElement('div');
     bar.className = 'hacker-terminal-bar';
 
+    const cryptoStatHtml =
+      isWeb && (state.cryptoEnabled || state.hotCrypto > 0)
+        ? `<div class="hacker-stat-box">
+        <span class="hacker-stat-label">CRIPTO ₿</span>
+        <strong class="hacker-stat-value" style="color:#FCD34D">₿${state.hotCrypto}</strong>
+      </div>`
+        : '';
+
     const statsPanel = document.createElement('div');
     statsPanel.className = 'hacker-bottom-stats';
     statsPanel.innerHTML = `
@@ -1759,6 +1798,7 @@ export class ModalController {
         <span class="hacker-stat-label">DINERO</span>
         <strong class="hacker-stat-value money">$${state.budget}</strong>
       </div>
+      ${cryptoStatHtml}
       <div class="hacker-stat-box">
         <span class="hacker-stat-label">REPUTACIÓN</span>
         <strong class="hacker-stat-value rep">${state.reputation.toFixed(1)}★</strong>
@@ -1776,6 +1816,9 @@ export class ModalController {
     const actions = document.createElement('div');
     actions.className = 'hacker-terminal-actions';
 
+    const acceptsCrypto = isWeb && canPayWithCryptoForWebNode(node.id);
+    const availFunds = acceptsCrypto ? state.budget + state.hotCrypto : state.budget;
+
     const unlockBtn = document.createElement('button');
     unlockBtn.type = 'button';
     unlockBtn.className = `hacker-btn ${!isUnlocked && check.ok ? 'hacker-btn-neon' : ''}`;
@@ -1783,10 +1826,10 @@ export class ModalController {
     unlockBtn.textContent = isUnlocked
       ? `✓ ${node.label}`
       : check.ok
-        ? `[DESBLOQUEAR ${node.label} · $${node.cost}]`
+        ? `[DESBLOQUEAR ${node.label} · $${node.cost}${acceptsCrypto && state.hotCrypto > 0 ? ' (₿+$)' : ''}]`
         : check.missingPrerequisites.length > 0
           ? `${node.label} (BLOQUEADO)`
-          : `${node.label} (FALTAN $${node.cost - state.budget})`;
+          : `${node.label} (FALTAN $${node.cost - availFunds})`;
     unlockBtn.onclick = () => {
       unlockBtn.blur();
       if (!isUnlocked && check.ok) {

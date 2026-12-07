@@ -20,6 +20,7 @@ export type ToolMode =
   | 'select'
   | 'dryer'
   | 'packer'
+  | 'laundry'
   | 'trail'
   | 'delete';
 
@@ -33,7 +34,8 @@ export type InteriorKind =
   | 'source'
   | 'dryer'
   | 'packer'
-  | 'market';
+  | 'market'
+  | 'laundry';
 
 export type NodeEnvironmentKind =
   | 'town'
@@ -41,7 +43,8 @@ export type NodeEnvironmentKind =
   | 'source'
   | 'dryer'
   | 'packer'
-  | 'market';
+  | 'market'
+  | 'laundry';
 
 export type TutorialStep =
   | 'talk_carlitos'
@@ -210,6 +213,7 @@ export interface NetworkAnalysis {
   totalBuiltWeight: number;
   theoreticalMstWeight: number;
   infraEfficiencyPct: number | null;
+  kruskalBonusActive: boolean;
   marginPerUnit: number;
   productQuality: number;
   effectiveSalePrice: number;
@@ -232,6 +236,10 @@ export interface CycleReport {
   bottleneckCount: number;
   tollsPaid: number;
   autoSoldOrders?: number;
+  cryptoEarned?: number;
+  cashEarned?: number;
+  launderedCrypto?: number;
+  launderedCashAdded?: number;
 }
 
 export interface GameState {
@@ -241,6 +249,8 @@ export interface GameState {
   nextNodeSeq: number;
   nextEdgeSeq: number;
   budget: number;
+  hotCrypto: number;
+  cryptoEnabled: boolean;
   totalDelivered: number;
   totalRevenue: number;
   cycleCount: number;
@@ -304,6 +314,7 @@ export function createEmptyAnalysis(): NetworkAnalysis {
     totalBuiltWeight: 0,
     theoreticalMstWeight: 0,
     infraEfficiencyPct: null,
+    kruskalBonusActive: false,
     marginPerUnit: 0,
     productQuality: 0,
     effectiveSalePrice: 0,
@@ -344,6 +355,8 @@ export function createInitialGameState(): GameState {
     nextNodeSeq: 1,
     nextEdgeSeq: 1,
     budget: INITIAL_BUDGET,
+    hotCrypto: 0,
+    cryptoEnabled: false,
     totalDelivered: 0,
     totalRevenue: 0,
     cycleCount: 0,

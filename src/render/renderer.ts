@@ -3,8 +3,11 @@ import { NODE_SPECS } from '../simulation/constants';
 import {
   canPlaceEdge,
   canPlaceNode,
+  getActiveLaundryNodes,
   getEffectiveEdgeCapacity,
   getNodeById,
+  getNodeLaundryCapacity,
+  getNodeLaundryFee,
 } from '../simulation/engine';
 import { computeEdgeMetrics, getBiomeBonusForNode, getCell, getMushroomSpecForTerrain, tileCenterPx } from '../simulation/map';
 import { isAltVisionActive, type GameState, type SimNode } from '../simulation/state';
@@ -209,12 +212,19 @@ export class GameRenderer {
       drone: 'Dron',
     };
 
+    const activeLaundryIds = new Set(getActiveLaundryNodes(state).map((n) => n.id));
     for (const edge of state.edges) {
       const curve = this.curves.get(edge.id);
       if (!curve) continue;
 
-      const flow = analysis.edgeFlows.get(edge.id) ?? 0;
+      const toNode = getNodeById(state, edge.to);
+      const fromNode = getNodeById(state, edge.from);
       const effCap = getEffectiveEdgeCapacity(state, edge);
+      const isLaundryEdge =
+        toNode?.kind === 'laundry' &&
+        effCap > 0 &&
+        (fromNode?.kind === 'market' || (fromNode?.kind === 'laundry' && activeLaundryIds.has(fromNode.id)));
+      const flow = analysis.edgeFlows.get(edge.id) ?? 0;
       const ratio = effCap > 0 ? flow / effCap : 0;
       const isSaturated = analysis.saturatedEdgeIds.has(edge.id);
       const isSelected = selectedEdgeId === edge.id;
@@ -248,6 +258,9 @@ export class GameRenderer {
         const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 7);
         strokeColor = '#DC2626';
         lineWidth += 1 + pulse * 1.4;
+      } else if (isLaundryEdge) {
+        strokeColor = '#7C3AED';
+        lineWidth = Math.max(lineWidth, 5.5);
       } else if (isSaturated) {
         const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 6);
         strokeColor = '#D93838';
@@ -340,14 +353,21 @@ export class GameRenderer {
       ctx.fill();
       ctx.restore();
 
-      // Lotes animados recorriendo la arista si tiene flujo positivo
-      if (flow > 0 && !state.paused) {
-        const count = Math.max(1, Math.min(4, Math.ceil(flow / 3.5)));
+      // Lotes animados recorriendo la arista si tiene flujo positivo o canal de lavado activo
+      const hasLaundryParticles =
+        isLaundryEdge &&
+        (state.cryptoEnabled ||
+          state.hotCrypto > 0 ||
+          (state.lastCycleReport?.launderedCrypto ?? 0) > 0);
+      if ((flow > 0 || hasLaundryParticles) && !state.paused) {
+        const count = hasLaundryParticles
+          ? 2
+          : Math.max(1, Math.min(4, Math.ceil(flow / 3.5)));
         const speed = (0.34 * state.speedMultiplier) / Math.max(0.7, Math.sqrt(edge.weight));
         for (let i = 0; i < count; i++) {
           const t = (elapsedSec * speed + i / count) % 1;
           const pos = evalQuadBezier(curve.p0, curve.cp, curve.p1, t);
-          ctx.fillStyle = '#FFFFFF';
+          ctx.fillStyle = hasLaundryParticles ? '#FACC15' : '#FFFFFF';
           ctx.strokeStyle = strokeColor;
           ctx.lineWidth = 2;
           ctx.beginPath();
@@ -395,7 +415,7 @@ export class GameRenderer {
     const tool = state.activeTool;
     const zoomBoost = this.getZoomBoost();
 
-    if (tool === 'dryer' || tool === 'packer') {
+    if (tool === 'dryer' || tool === 'packer' || tool === 'laundry') {
       if (!hover.cell) return;
       const check = canPlaceNode(state, tool, hover.cell.col, hover.cell.row);
       const center = tileCenterPx(hover.cell.col, hover.cell.row, state.map.tileSize);
@@ -419,7 +439,9 @@ export class GameRenderer {
 
       const cell = getCell(state.map, hover.cell.col, hover.cell.row);
       let pillLabel: string | null = null;
-      if (check.ok && cell) {
+      if (check.ok && tool === 'laundry') {
+        pillLabel = 'Conectar desde Pueblo (t) · 60 ₿/ciclo';
+      } else if (check.ok && cell) {
         const biome = getBiomeBonusForNode(cell.terrain, tool);
         pillLabel = biome.label;
       }
@@ -515,6 +537,7 @@ export class GameRenderer {
     sprites?: SpriteRegistry,
   ): void {
     const zoomBoost = this.getZoomBoost();
+    const activeLaundryIds = new Set(getActiveLaundryNodes(state).map((n) => n.id));
     for (const node of state.nodes) {
       if (!node.discovered) continue;
       const center = tileCenterPx(node.col, node.row, state.map.tileSize);
@@ -526,7 +549,13 @@ export class GameRenderer {
       const isFixedDeleteHover = state.activeTool === 'delete' && isHovered && Boolean(node.fixed);
 
       const cell = node.kind === 'source' ? getCell(state.map, node.col, node.row) : undefined;
-      const varietySublabel = cell ? getMushroomSpecForTerrain(cell.terrain).name : undefined;
+      const varietySublabel = cell
+        ? getMushroomSpecForTerrain(cell.terrain).name
+        : node.kind === 'laundry'
+          ? activeLaundryIds.has(node.id)
+            ? `₿${getNodeLaundryCapacity(node)}/ciclo · -${Math.round(getNodeLaundryFee(node) * 100)}%`
+            : 'Conectar t→LAV'
+          : undefined;
 
       this.drawNodeGlyph(
         ctx,
@@ -734,6 +763,27 @@ export class GameRenderer {
         const inner = 9 * zoomBoost;
         ctx.fillRect(center.x - inner * 0.5, center.y - inner * 0.5, inner, inner);
       }
+    } else if (node.kind === 'laundry') {
+      const hexR = r * 1.06;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const angle = (Math.PI / 3) * i - Math.PI / 6;
+        const hx = center.x + Math.cos(angle) * hexR;
+        const hy = center.y + Math.sin(angle) * hexR;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (!sprites) {
+        ctx.strokeStyle = spec.accentColor;
+        ctx.lineWidth = 2.5 * zoomBoost;
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, r - 6 * zoomBoost, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     } else {
       ctx.beginPath();
       ctx.arc(center.x, center.y, r, 0, Math.PI * 2);
@@ -751,7 +801,7 @@ export class GameRenderer {
 
     if (sprites && node.kind !== 'source') {
       const nodeSpriteId: SpriteId =
-        node.environmentKind === 'town'
+        node.environmentKind === 'town' || node.kind === 'laundry'
           ? 'node_house'
           : node.kind === 'dryer'
             ? 'node_dryer'
