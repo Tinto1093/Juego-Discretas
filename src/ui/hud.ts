@@ -859,7 +859,13 @@ export class HudController {
   private renderNews(state: GameState): void {
     // Periódico: al empezar un día nuevo sale la portada con las noticias del día anterior.
     const today = getDayNumber(state.cycleCount);
-    if (this.lastPaperDay === null) {
+    // Partida reiniciada: el día y las noticias vuelven a empezar.
+    if (this.lastPaperDay !== null && today < this.lastPaperDay) {
+      this.paperEl.classList.remove('visible');
+      this.newsEl.classList.remove('open');
+    }
+    if (this.seenNewsCount > state.news.length) this.seenNewsCount = state.news.length;
+    if (this.lastPaperDay === null || today < this.lastPaperDay) {
       this.lastPaperDay = today;
     } else if (today > this.lastPaperDay) {
       this.lastPaperDay = today;
