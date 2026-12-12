@@ -1,4 +1,5 @@
 import type { EdgeKind, TerrainType } from '../core/graph';
+import { CRYPTO_DAG_GATEWAY_NODE_ID } from './constants';
 import { LOGISTICS_DAG_NODES } from './logisticsTree';
 import { createValleyMap } from './map';
 import {
@@ -23,7 +24,7 @@ import {
 export const SAVE_STORAGE_KEY = 'htsm_save_v1';
 export const SAVE_VERSION = 1;
 
-const VALID_NODE_KINDS = new Set(['source', 'dryer', 'packer', 'market']);
+const VALID_NODE_KINDS = new Set(['source', 'dryer', 'packer', 'market', 'laundry']);
 const VALID_EDGE_KINDS = new Set<EdgeKind>(['trail', 'road', 'bridge', 'drone']);
 const VALID_TERRAINS = new Set<TerrainType>([
   'road',
@@ -41,8 +42,9 @@ const VALID_ENV_KINDS = new Set<NodeEnvironmentKind>([
   'dryer',
   'packer',
   'market',
+  'laundry',
 ]);
-const VALID_TOOLS = new Set<ToolMode>(['select', 'dryer', 'packer', 'trail', 'delete']);
+const VALID_TOOLS = new Set<ToolMode>(['select', 'dryer', 'packer', 'laundry', 'trail', 'delete']);
 const VALID_VIEW_MODES = new Set<ViewMode>(['town', 'network', 'interior']);
 const VALID_DIRECTIONS = new Set<Direction>(['up', 'down', 'left', 'right']);
 const VALID_TUTORIAL_STEPS = new Set<TutorialStep>([
@@ -61,6 +63,7 @@ const VALID_INTERIOR_KINDS = new Set<InteriorKind>([
   'dryer',
   'packer',
   'market',
+  'laundry',
 ]);
 const VALID_ALERT_STATES = new Set<PoliceOfficerState['alertState']>([
   'patrol',
@@ -483,6 +486,18 @@ export function loadGameState(
             ...(isFiniteNum(saved.lastCycleReport.autoSoldOrders)
               ? { autoSoldOrders: saved.lastCycleReport.autoSoldOrders }
               : {}),
+            ...(isFiniteNum(saved.lastCycleReport.cryptoEarned)
+              ? { cryptoEarned: saved.lastCycleReport.cryptoEarned }
+              : {}),
+            ...(isFiniteNum(saved.lastCycleReport.cashEarned)
+              ? { cashEarned: saved.lastCycleReport.cashEarned }
+              : {}),
+            ...(isFiniteNum(saved.lastCycleReport.launderedCrypto)
+              ? { launderedCrypto: saved.lastCycleReport.launderedCrypto }
+              : {}),
+            ...(isFiniteNum(saved.lastCycleReport.launderedCashAdded)
+              ? { launderedCashAdded: saved.lastCycleReport.launderedCashAdded }
+              : {}),
           }
         : null;
 
@@ -509,6 +524,11 @@ export function loadGameState(
       nextNodeSeq: saved.nextNodeSeq,
       nextEdgeSeq: saved.nextEdgeSeq,
       budget: saved.budget,
+      hotCrypto: isFiniteNum(saved.hotCrypto) && saved.hotCrypto >= 0 ? saved.hotCrypto : 0,
+      cryptoEnabled:
+        typeof saved.cryptoEnabled === 'boolean'
+          ? saved.cryptoEnabled
+          : unlockedWebNodes.includes(CRYPTO_DAG_GATEWAY_NODE_ID),
       totalDelivered: saved.totalDelivered,
       totalRevenue: saved.totalRevenue,
       cycleCount: saved.cycleCount,

@@ -11,8 +11,16 @@ import {
 import {
   AUTO_MARKET_BASE_DRAIN,
   BASE_SALE_PRICE,
+  CRYPTO_DAG_GATEWAY_NODE_ID,
+  CRYPTO_REVENUE_SHARE,
   DRYER_BASE_QUALITY_BONUS,
   EDGE_SPECS,
+  KRUSKAL_EFFICIENCY_THRESHOLD,
+  KRUSKAL_MARGIN_BONUS_MULTIPLIER,
+  LAUNDRY_BASE_CAPACITY,
+  LAUNDRY_BASE_FEE,
+  LAUNDRY_CAPACITY_STEP,
+  LAUNDRY_FEE_STEP,
   MAILBOX_CYCLE_COOLDOWN,
   MAILBOX_HEAT_PER_USE,
   MAILBOX_LOCK_CYCLES,
@@ -27,6 +35,7 @@ import {
   MAX_SHIPPING_PENALTY,
   MILESTONES,
   MILESTONE_STREAK_TARGET,
+  MIN_LAUNDRY_FEE,
   MIN_MARGIN_PER_UNIT,
   MIN_REPUTATION,
   NODE_CAPACITY_STEP,
@@ -172,8 +181,11 @@ export function canPlaceNode(
 }
 
 export function isValidStageLink(fromKind: NodeKind, toKind: NodeKind): ActionValidation {
-  if (fromKind === 'market') {
-    return { ok: false, reason: 'El Mercado (t) es sumidero: no puede tener salidas.' };
+  if (fromKind === 'market' && toKind !== 'laundry') {
+    return {
+      ok: false,
+      reason: 'El Mercado (t) solo puede conectar salidas hacia una Fachada.',
+    };
   }
   if (toKind === 'source') {
     return { ok: false, reason: 'El Proveedor (s) es fuente: no recibe entradas.' };
@@ -183,7 +195,8 @@ export function isValidStageLink(fromKind: NodeKind, toKind: NodeKind): ActionVa
     source: ['dryer'],
     dryer: ['dryer', 'packer'],
     packer: ['packer', 'market'],
-    market: [],
+    market: ['laundry'],
+    laundry: ['laundry'],
   };
 
   if (!validPairs[fromKind].includes(toKind)) {
@@ -194,6 +207,12 @@ export function isValidStageLink(fromKind: NodeKind, toKind: NodeKind): ActionVa
       return {
         ok: false,
         reason: 'El producto seco debe pasar por Empaque antes de llegar a Pueblo Capicúa.',
+      };
+    }
+    if (toKind === 'laundry' && fromKind !== 'market' && fromKind !== 'laundry') {
+      return {
+        ok: false,
+        reason: 'Una Fachada solo recibe fondos desde Pueblo Capicúa (t) u otra Fachada.',
       };
     }
     return { ok: false, reason: 'Conexión logística no válida entre esas etapas.' };
@@ -618,6 +637,78 @@ export function applyReviewToReputation(
   return round2(clamp(currentRep + delta, MIN_REPUTATION, MAX_REPUTATION));
 }
 
+export function getNodeLaundryCapacity(node: SimNode): number {
+  if (node.kind !== 'laundry') return 0;
+  return LAUNDRY_BASE_CAPACITY + node.capacityLevel * LAUNDRY_CAPACITY_STEP;
+}
+
+export function getNodeLaundryFee(node: SimNode): number {
+  if (node.kind !== 'laundry') return 0;
+  return round2(Math.max(MIN_LAUNDRY_FEE, LAUNDRY_BASE_FEE - node.qualityLevel * LAUNDRY_FEE_STEP));
+}
+
+// shortcut: lavado modela capacidad por nodo fachada conectada (BFS desde t) en vez de segundo flujo financiero, escalar si hay peajes bancarios por arista
+export function getActiveLaundryNodes(state: GameState): SimNode[] {
+  const discoveredById = new Map<NodeId, SimNode>();
+  for (const n of state.nodes) {
+    if (n.discovered) {
+      discoveredById.set(n.id, n);
+    }
+  }
+
+  const outgoing = new Map<NodeId, NodeId[]>();
+  for (const edge of state.edges) {
+    if (!discoveredById.has(edge.from) || !discoveredById.has(edge.to)) continue;
+    if (getEffectiveEdgeCapacity(state, edge) <= 0) continue;
+    let list = outgoing.get(edge.from);
+    if (!list) {
+      list = [];
+      outgoing.set(edge.from, list);
+    }
+    list.push(edge.to);
+  }
+
+  const visited = new Set<NodeId>();
+  const queue: NodeId[] = [];
+  for (const n of discoveredById.values()) {
+    if (n.kind === 'market') {
+      visited.add(n.id);
+      queue.push(n.id);
+    }
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const u = queue[head++];
+    for (const v of outgoing.get(u) ?? []) {
+      if (!visited.has(v)) {
+        visited.add(v);
+        queue.push(v);
+      }
+    }
+  }
+
+  const active: SimNode[] = [];
+  for (const id of visited) {
+    const node = discoveredById.get(id);
+    if (node && node.kind === 'laundry') {
+      active.push(node);
+    }
+  }
+
+  active.sort((a, b) => {
+    const feeDiff = getNodeLaundryFee(a) - getNodeLaundryFee(b);
+    return feeDiff !== 0 ? feeDiff : a.id.localeCompare(b.id);
+  });
+
+  return active;
+}
+
+export function canPayWithCryptoForWebNode(nodeId: string): boolean {
+  const node = WEB_DAG_NODES.find((n) => n.id === nodeId);
+  return Boolean(node && (node.branch === 'cripto_lavado' || node.branch === 'opsec_anon'));
+}
+
 export function getEffectiveEdgeCapacity(state: GameState, edge: SimEdge): number {
   if (edge.durability <= 0) {
     return 0;
@@ -810,9 +901,18 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
     ? Math.min(MAX_SHIPPING_PENALTY, shortestPathDistance * SHIPPING_COST_PER_WEIGHT)
     : 0;
   const shippingPenalty = baseShippingPenalty * (1 - effects.shippingDiscountPct);
-  const marginPerUnit = connected
+  const kruskalBonusActive =
+    state.milestoneIndex >= 1 &&
+    connected &&
+    infraEfficiencyPct !== null &&
+    infraEfficiencyPct >= KRUSKAL_EFFICIENCY_THRESHOLD;
+  const rawMargin = connected
     ? Math.max(MIN_MARGIN_PER_UNIT, round1(effectiveSalePrice - shippingPenalty))
     : 0;
+  const marginPerUnit =
+    connected && kruskalBonusActive
+      ? round1(rawMargin * KRUSKAL_MARGIN_BONUS_MULTIPLIER)
+      : rawMargin;
 
   if (connected && state.tutorialStep === 'connect_network') {
     state.tutorialStep = 'completed';
@@ -834,6 +934,7 @@ export function evaluateNetwork(state: GameState): NetworkAnalysis {
     totalBuiltWeight,
     theoreticalMstWeight,
     infraEfficiencyPct,
+    kruskalBonusActive,
     marginPerUnit,
     productQuality,
     effectiveSalePrice,
@@ -879,7 +980,9 @@ export function placeNode(
     return { ok: false, reason: 'La mercancía sale únicamente por Pueblo Capicúa.' };
   }
   const cell = getCell(state.map, col, row);
-  if (kind === 'source' && cell) {
+  if (kind === 'laundry') {
+    state.statusMessage = `${spec.name} (${label}) abierta (-$${spec.cost}) · Conéctala desde Pueblo Capicúa (t) para lavar ₿${LAUNDRY_BASE_CAPACITY}/ciclo (${Math.round(LAUNDRY_BASE_FEE * 100)}% comisión).`;
+  } else if (kind === 'source' && cell) {
     const mushroom = getMushroomSpecForTerrain(cell.terrain);
     state.statusMessage = `${spec.name} (${label}) construido (-$${spec.cost}) · Hongo ${mushroom.name} (${mushroom.baseQuality}% cal., peso ×${mushroom.transportWeightFactor})`;
   } else {
@@ -931,12 +1034,15 @@ export function placeEdge(
   state.analysis = evaluateNetwork(state);
 
   const fromLabel = fromNode.label ?? fromId;
-  const toLabel = getNodeById(state, toId)?.label ?? toId;
+  const toNode = getNodeById(state, toId);
+  const toLabel = toNode?.label ?? toId;
   const newFlow = state.analysis.edgeFlows.get(edge.id) ?? 0;
-  if (state.analysis.connected && newFlow === 0) {
+  if (toNode?.kind === 'laundry' || fromNode.kind === 'laundry') {
+    state.statusMessage = `Canal financiero ${fromLabel} -> ${toLabel} activo (-$${cost}).`;
+  } else if (state.analysis.connected && newFlow === 0) {
     state.statusMessage = `Ruta ${fromLabel} -> ${toLabel} conectada, pero con 0 flujo: amplía o duplica la salida aguas abajo.`;
   } else {
-    state.statusMessage = `Sendero ${fromLabel} -> ${toLabel} (w=${weight}, cap=${getEffectiveEdgeCapacity(state, edge)}, -${cost}).`;
+    state.statusMessage = `Sendero ${fromLabel} -> ${toLabel} (w=${weight}, cap=${getEffectiveEdgeCapacity(state, edge)}, -$${cost}).`;
   }
   return check;
 }
@@ -1048,7 +1154,9 @@ export function discoverPollitoFarm(state: GameState): ActionValidation {
 }
 
 export function unlockWebUpgrade(state: GameState, nodeId: string): ActionValidation {
-  const check = canUnlockWebNode(state.unlockedWebNodes, nodeId, state.budget);
+  const allowCrypto = canPayWithCryptoForWebNode(nodeId);
+  const availableFunds = allowCrypto ? state.budget + state.hotCrypto : state.budget;
+  const check = canUnlockWebNode(state.unlockedWebNodes, nodeId, availableFunds);
   if (!check.ok) {
     state.statusMessage = check.reason ?? 'No se pudo desbloquear la mejora web.';
     return { ok: false, reason: check.reason };
@@ -1059,11 +1167,36 @@ export function unlockWebUpgrade(state: GameState, nodeId: string): ActionValida
     return { ok: false, reason: 'Mejora no encontrada.' };
   }
 
-  state.budget -= node.cost;
+  let cryptoSpent = 0;
+  if (allowCrypto && state.hotCrypto > 0) {
+    cryptoSpent = Math.min(state.hotCrypto, node.cost);
+    state.hotCrypto -= cryptoSpent;
+  }
+  const cashSpent = node.cost - cryptoSpent;
+  state.budget -= cashSpent;
   state.unlockedWebNodes.push(nodeId);
 
+  if (nodeId === CRYPTO_DAG_GATEWAY_NODE_ID) {
+    state.cryptoEnabled = true;
+    pushNews(
+      state,
+      'crypto_gateway',
+      'Pagos en cripto activados',
+      'MyShrooms.net ya cobra 70% de sus ventas de red en cripto caliente (₿). Conecta Fachadas desde Pueblo Capicúa para bancarizarlo.',
+    );
+  }
+
   state.analysis = evaluateNetwork(state);
-  state.statusMessage = `Mejora web "${node.label}" desbloqueada (-$${node.cost}).`;
+  const costLabel =
+    cryptoSpent > 0 && cashSpent > 0
+      ? `-₿${cryptoSpent} y -$${cashSpent}`
+      : cryptoSpent > 0
+        ? `-₿${cryptoSpent}`
+        : `-$${cashSpent}`;
+  state.statusMessage =
+    nodeId === CRYPTO_DAG_GATEWAY_NODE_ID
+      ? `¡${node.label} activado (${costLabel})! Las ventas de red ahora cobran ${Math.round(CRYPTO_REVENUE_SHARE * 100)}% en Cripto caliente (₿).`
+      : `Mejora web "${node.label}" desbloqueada (${costLabel}).`;
   return { ok: true };
 }
 
@@ -1152,7 +1285,15 @@ export function upgradeNodeInInterior(
   }
 
   state.budget -= cost;
-  if (upgradeType === 'quality') {
+  if (node.kind === 'laundry') {
+    if (upgradeType === 'quality') {
+      node.qualityLevel += 1;
+      state.statusMessage = `Comisión de ${node.label} reducida a ${Math.round(getNodeLaundryFee(node) * 100)}% (Nv.${node.qualityLevel}, -$${cost}).`;
+    } else {
+      node.capacityLevel += 1;
+      state.statusMessage = `Tope de lavado de ${node.label} ampliado a ₿${getNodeLaundryCapacity(node)}/ciclo (Nv.${node.capacityLevel}, -$${cost}).`;
+    }
+  } else if (upgradeType === 'quality') {
     node.qualityLevel += 1;
     state.statusMessage = `Calidad de ${node.label} mejorada a Nv.${node.qualityLevel} (-$${cost}).`;
   } else {
@@ -1729,6 +1870,7 @@ export function sleepUntilMorning(state: GameState): boolean {
   }
   const remaining = CYCLES_PER_DAY - (state.cycleCount % CYCLES_PER_DAY);
   const budgetBefore = state.budget;
+  const cryptoBefore = state.hotCrypto;
   const wasPaused = state.paused;
   state.paused = false;
   for (let i = 0; i < remaining; i++) {
@@ -1737,7 +1879,10 @@ export function sleepUntilMorning(state: GameState): boolean {
   }
   state.paused = wasPaused;
   const diff = state.budget - budgetBefore;
-  state.statusMessage = `Dormiste hasta las 06:00 del Día ${getDayNumber(state.cycleCount)}. La red siguió trabajando: ${diff >= 0 ? '+' : '-'}$${Math.abs(diff)}.`;
+  const cryptoDiff = state.hotCrypto - cryptoBefore;
+  const cryptoSuffix =
+    cryptoDiff !== 0 ? ` · ${cryptoDiff >= 0 ? '+' : '-'}₿${Math.abs(cryptoDiff)}` : '';
+  state.statusMessage = `Dormiste hasta las 06:00 del Día ${getDayNumber(state.cycleCount)}. La red siguió trabajando: ${diff >= 0 ? '+' : '-'}$${Math.abs(diff)}${cryptoSuffix}.`;
   return true;
 }
 
@@ -1818,9 +1963,46 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
   const networkGrossRevenue = Math.round(delivered * state.analysis.marginPerUnit);
   const revenue = networkGrossRevenue + autoRevenue - tollsPaid;
 
+  let cryptoEarned = 0;
+  let cashEarned = revenue;
+  let launderedCrypto = 0;
+  let launderedCashAdded = 0;
+
+  if (state.cryptoEnabled && revenue > 0) {
+    cryptoEarned = Math.round(revenue * CRYPTO_REVENUE_SHARE);
+    cashEarned = revenue - cryptoEarned;
+    state.hotCrypto += cryptoEarned;
+    state.budget = Math.max(0, state.budget + cashEarned);
+  } else {
+    state.budget = Math.max(0, state.budget + revenue);
+  }
+
+  if (state.hotCrypto > 0) {
+    const activeFronts = getActiveLaundryNodes(state);
+    for (const front of activeFronts) {
+      if (state.hotCrypto <= 0) break;
+      const cap = getNodeLaundryCapacity(front);
+      if (cap <= 0) continue;
+      const amount = Math.min(state.hotCrypto, cap);
+      const fee = getNodeLaundryFee(front);
+      const cleanAdded = Math.max(0, Math.round(amount * (1 - fee)));
+      state.hotCrypto -= amount;
+      state.budget += cleanAdded;
+      launderedCrypto += amount;
+      launderedCashAdded += cleanAdded;
+    }
+    if (launderedCrypto > 0) {
+      pushNews(
+        state,
+        'first_laundry',
+        'Fachadas facturando en blanco',
+        'Los contadores del valle reportan un auge repentino de negocios locales impecables.',
+      );
+    }
+  }
+
   state.totalDelivered += delivered + autoSoldOrders;
-  state.totalRevenue += Math.max(0, revenue);
-  state.budget = Math.max(0, state.budget + revenue);
+  state.totalRevenue += Math.max(0, cashEarned + launderedCashAdded);
 
   const rawVolumeSusp =
     delivered > 0
@@ -1909,6 +2091,10 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
     bottleneckCount: state.analysis.minCutEdgeIds.size,
     tollsPaid,
     autoSoldOrders,
+    cryptoEarned,
+    cashEarned,
+    launderedCrypto,
+    launderedCashAdded,
   };
 
   return true;

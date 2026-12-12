@@ -19,6 +19,8 @@ import {
   getNextEdgeUpgradeKind,
   getNodeAtCell,
   getNodeById,
+  getNodeLaundryCapacity,
+  getNodeLaundryFee,
 } from '../simulation/engine';
 import { computeLogisticsEffects } from '../simulation/logisticsTree';
 import { getBiomeBonusForNode, getCell, getMushroomSpecForTerrain } from '../simulation/map';
@@ -57,6 +59,7 @@ interface ToolDef {
 const TOOL_ICONS = {
   dryer: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 7h12v7H2V7zm2 2v3h8V9H4zM5 2h2v3H5V2zm4 0h2v3H9V2z"/></svg>`,
   packer: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 4l6-2 6 2v8l-6 2-6-2V4zm2 1.2v5.4l3.5 1.2V6.4L4 5.2zm8 0L8.5 6.4v5.4L12 10.6V5.2z"/></svg>`,
+  laundry: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5L14 5v6L8 14.5 2 11V5l6-3.5zM8 5a3 3 0 100 6 3 3 0 000-6z"/></svg>`,
   trail: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 11a2 2 0 110 4 2 2 0 010-4zm12-8a2 2 0 110 4 2 2 0 010-4zM3.5 12.2l6.8-6.8-1.4-1.4L13.5 3 12.5 7.6l-1.2-1.2-6.8 6.8-1-1z"/></svg>`,
   select: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M7 1h2v3h1.5L8 6.5 5.5 4H7V1zm0 14h2v-3h1.5L8 9.5 5.5 12H7v3zM1 7v2h3v1.5L6.5 8 4 5.5V7H1zm14 0v2h-3v1.5L9.5 8 12 5.5V7h3z"/></svg>`,
   delete: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 2h6v1h3v2H2V3h3V2zm-1 4h8l-.8 8H4.8L4 6zm2.5 2v4h1.2V8H6.5zm2.8 0v4h1.2V8H9.3z"/></svg>`,
@@ -68,9 +71,10 @@ const TOOL_ICONS = {
 const TOOLS: ToolDef[] = [
   { id: 'dryer', key: '1', label: '+ Secadero', cost: `$${NODE_SPECS.dryer.cost}`, group: 'build', iconSvg: TOOL_ICONS.dryer },
   { id: 'packer', key: '2', label: '+ Empaque', cost: `$${NODE_SPECS.packer.cost}`, group: 'build', iconSvg: TOOL_ICONS.packer },
-  { id: 'trail', key: '3', label: '+ Trazar Ruta', group: 'build', iconSvg: TOOL_ICONS.trail },
+  { id: 'laundry', key: '3', label: '+ Fachada', cost: `$${NODE_SPECS.laundry.cost}`, group: 'build', iconSvg: TOOL_ICONS.laundry },
+  { id: 'trail', key: '4', label: '+ Trazar Ruta', group: 'build', iconSvg: TOOL_ICONS.trail },
   { id: 'select', label: 'Mover [S]', group: 'edit', iconSvg: TOOL_ICONS.select },
-  { id: 'delete', key: '4', label: 'Borrar', group: 'edit', iconSvg: TOOL_ICONS.delete },
+  { id: 'delete', key: '5', label: 'Borrar', group: 'edit', iconSvg: TOOL_ICONS.delete },
 ];
 
 const BIOME_LABELS: Record<TerrainType, string> = {
@@ -119,6 +123,7 @@ const NETWORK_ERROR_PREFIXES = [
   'El Proveedor (s)',
   'Los hongos del Proveedor',
   'El producto seco',
+  'Una Fachada solo',
   'Conexión logística no válida',
   'No se permiten auto-lazos',
   'Selecciona dos nodos',
@@ -144,6 +149,10 @@ export class HudController {
   private minimapTerrainCache: HTMLCanvasElement | null = null;
 
   private kpiBudget!: HTMLElement;
+  private kpiCryptoWrap!: HTMLElement;
+  private kpiCrypto!: HTMLElement;
+  private kpiKruskalWrap!: HTMLElement;
+  private kpiKruskal!: HTMLElement;
   private kpiReputation!: HTMLElement;
   private kpiSuspicion!: HTMLElement;
   private kpiDay!: HTMLElement;
@@ -217,6 +226,8 @@ export class HudController {
     kpis.className = 'hud-kpis';
     kpis.innerHTML = `
       <div class="kpi"><span class="kpi-label">Dinero</span><span class="kpi-value" id="kpi-budget">$0</span></div>
+      <div class="kpi" id="kpi-crypto-wrap" style="display:none"><span class="kpi-label">Cripto ₿</span><span class="kpi-value warn" id="kpi-crypto">₿0</span></div>
+      <div class="kpi" id="kpi-kruskal-wrap" style="display:none"><span class="kpi-label">Bono Red</span><span class="kpi-value" id="kpi-kruskal">—</span></div>
       <div class="kpi"><span class="kpi-label">Reputación</span><span class="kpi-value" id="kpi-reputation">2.0★</span></div>
       <div class="kpi"><span class="kpi-label">Sospecha</span><span class="kpi-value" id="kpi-suspicion">0%</span></div>
       <div class="kpi"><span class="kpi-label">Jornada</span><span class="kpi-value" id="kpi-day">Día 1</span></div>
@@ -419,6 +430,10 @@ export class HudController {
     this.root.append(topRow, this.altLegend, this.inspectorEl, this.buildPanelEl, bottom, this.paperEl);
 
     this.kpiBudget = kpis.querySelector('#kpi-budget')!;
+    this.kpiCryptoWrap = kpis.querySelector('#kpi-crypto-wrap')!;
+    this.kpiCrypto = kpis.querySelector('#kpi-crypto')!;
+    this.kpiKruskalWrap = kpis.querySelector('#kpi-kruskal-wrap')!;
+    this.kpiKruskal = kpis.querySelector('#kpi-kruskal')!;
     this.kpiReputation = kpis.querySelector('#kpi-reputation')!;
     this.kpiSuspicion = kpis.querySelector('#kpi-suspicion')!;
     this.kpiDay = kpis.querySelector('#kpi-day')!;
@@ -430,6 +445,29 @@ export class HudController {
     logisticsOpen = false,
   ): void {
     this.kpiBudget.textContent = `$${state.budget}`;
+
+    const showCrypto = state.cryptoEnabled || state.hotCrypto > 0;
+    this.kpiCryptoWrap.style.display = showCrypto ? 'flex' : 'none';
+    if (showCrypto) {
+      this.kpiCrypto.textContent = `₿${state.hotCrypto}`;
+      this.kpiCrypto.className = `kpi-value ${state.hotCrypto > 0 ? 'warn' : 'ok'}`;
+    }
+
+    const showKruskal = state.milestoneIndex >= 1;
+    this.kpiKruskalWrap.style.display = showKruskal ? 'flex' : 'none';
+    if (showKruskal) {
+      const eff = state.analysis.infraEfficiencyPct;
+      if (state.analysis.kruskalBonusActive) {
+        this.kpiKruskal.textContent = '+10% MST';
+        this.kpiKruskal.className = 'kpi-value ok';
+      } else if (eff !== null) {
+        this.kpiKruskal.textContent = `${eff}%/75%`;
+        this.kpiKruskal.className = 'kpi-value warn';
+      } else {
+        this.kpiKruskal.textContent = 'Sin MST';
+        this.kpiKruskal.className = 'kpi-value';
+      }
+    }
 
     this.kpiReputation.textContent = `${state.reputation.toFixed(1)}★`;
     this.kpiReputation.className = `kpi-value ${
@@ -547,9 +585,11 @@ export class HudController {
     const mushroom = getMushroomSpecForTerrain(cell.terrain);
 
     let toolRowHtml = '';
-    if (state.activeTool === 'dryer' || state.activeTool === 'packer') {
-      const bonus = getBiomeBonusForNode(cell.terrain, state.activeTool);
+    if (state.activeTool === 'dryer' || state.activeTool === 'packer' || state.activeTool === 'laundry') {
       const check = canPlaceNode(state, state.activeTool, col, row);
+      const bonus = state.activeTool === 'laundry'
+        ? { label: 'Lava hasta ₿60/ciclo (12% comisión) conectando desde (t)' }
+        : getBiomeBonusForNode(cell.terrain, state.activeTool);
       const toolLabel = state.activeTool === 'dryer' ? 'Secadero' : 'Empaque';
       const bonusText = bonus.label ?? `Sin bono extra para ${toolLabel}`;
       const statusText = check.ok
@@ -646,6 +686,7 @@ export class HudController {
         node.qualityLevel,
         node.capacityLevel,
         state.budget,
+        state.hotCrypto,
         state.currentNodeId === node.id,
       ].join('|');
       if (sig === this.lastInspectorSig) return;
@@ -716,12 +757,19 @@ export class HudController {
 
     const stats = document.createElement('div');
     stats.className = 'inspector-stats';
-    stats.innerHTML = `
-      <div class="inspector-row"><span>Calidad</span><strong>Nv.${node.qualityLevel}/${MAX_NODE_UPGRADE_LEVEL}</strong></div>
-      <div class="inspector-row"><span>Capacidad</span><strong>${
-        node.kind === 'market' ? 'Sumidero (t)' : `Nv.${node.capacityLevel}/${MAX_NODE_UPGRADE_LEVEL}`
-      }</strong></div>
-    `;
+    if (node.kind === 'laundry') {
+      stats.innerHTML = `
+        <div class="inspector-row"><span>Comisión</span><strong>${Math.round(getNodeLaundryFee(node) * 100)}% (Nv.${node.qualityLevel}/${MAX_NODE_UPGRADE_LEVEL})</strong></div>
+        <div class="inspector-row"><span>Tope lavado</span><strong>₿${getNodeLaundryCapacity(node)}/ciclo (Nv.${node.capacityLevel}/${MAX_NODE_UPGRADE_LEVEL})</strong></div>
+      `;
+    } else {
+      stats.innerHTML = `
+        <div class="inspector-row"><span>Calidad</span><strong>Nv.${node.qualityLevel}/${MAX_NODE_UPGRADE_LEVEL}</strong></div>
+        <div class="inspector-row"><span>Capacidad</span><strong>${
+          node.kind === 'market' ? 'Sumidero (t)' : `Nv.${node.capacityLevel}/${MAX_NODE_UPGRADE_LEVEL}`
+        }</strong></div>
+      `;
+    }
     this.inspectorEl.appendChild(stats);
 
     const actions = document.createElement('div');
@@ -733,7 +781,14 @@ export class HudController {
     qBtn.type = 'button';
     qBtn.className = 'btn inspector-btn';
     qBtn.disabled = qMaxed || state.budget < qCost;
-    qBtn.textContent = qMaxed ? 'Calidad Máx.' : `+ Calidad ($${qCost})`;
+    qBtn.textContent =
+      node.kind === 'laundry'
+        ? qMaxed
+          ? 'Comisión Mín.'
+          : `- Comisión ($${qCost})`
+        : qMaxed
+          ? 'Calidad Máx.'
+          : `+ Calidad ($${qCost})`;
     qBtn.onclick = () => {
       qBtn.blur();
       this.callbacks.onUpgradeNode(node.id, 'quality');
@@ -747,7 +802,14 @@ export class HudController {
       cBtn.type = 'button';
       cBtn.className = 'btn inspector-btn';
       cBtn.disabled = cMaxed || state.budget < cCost;
-      cBtn.textContent = cMaxed ? 'Cap. Máx.' : `+ Capacidad ($${cCost})`;
+      cBtn.textContent =
+        node.kind === 'laundry'
+          ? cMaxed
+            ? 'Lavado Máx.'
+            : `+ Lavado ($${cCost})`
+          : cMaxed
+            ? 'Cap. Máx.'
+            : `+ Capacidad ($${cCost})`;
       cBtn.onclick = () => {
         cBtn.blur();
         this.callbacks.onUpgradeNode(node.id, 'capacity');
@@ -1025,7 +1087,9 @@ export class HudController {
             ? '#F59E0B'
             : node.kind === 'packer'
               ? '#3B82F6'
-              : '#EF4444';
+              : node.kind === 'laundry'
+                ? '#A855F7'
+                : '#EF4444';
 
       ctx.fillStyle = '#140B06';
       ctx.fillRect(x - 4, y - 4, 8, 8);

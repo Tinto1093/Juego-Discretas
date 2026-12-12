@@ -2,7 +2,10 @@ import type { NodeId } from '../core/graph';
 import {
   INTERIOR_COLS,
   INTERIOR_ROWS,
+  LAUNDRY_CAPACITY_STEP,
+  LAUNDRY_FEE_STEP,
   MAX_NODE_UPGRADE_LEVEL,
+  MIN_LAUNDRY_FEE,
   NODE_CAPACITY_STEP,
   NODE_CAPACITY_UPGRADE_BASE_COST,
   NODE_QUALITY_STEP,
@@ -15,7 +18,10 @@ import {
 } from './constants';
 import {
   buildNpcDialogue,
+  getActiveLaundryNodes,
   getNodeById,
+  getNodeLaundryCapacity,
+  getNodeLaundryFee,
   upgradeNodeInInterior,
 } from './engine';
 import { getBiomeBonusForNode, getCell, getMushroomSpecForTerrain } from './map';
@@ -798,6 +804,109 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
         ],
       };
     }
+
+    case 'laundry': {
+      const qLvl = node?.qualityLevel ?? 0;
+      const cLvl = node?.capacityLevel ?? 0;
+      const qCost = NODE_QUALITY_UPGRADE_BASE_COST * (qLvl + 1);
+      const cCost = NODE_CAPACITY_UPGRADE_BASE_COST * (cLvl + 1);
+      const feePct = node ? Math.round(getNodeLaundryFee(node) * 100) : 12;
+      const nextFeePct = Math.round(Math.max(MIN_LAUNDRY_FEE, (feePct / 100) - LAUNDRY_FEE_STEP) * 100);
+      const cap = node ? getNodeLaundryCapacity(node) : 60;
+      const isConnected = node ? getActiveLaundryNodes(state).some((n) => n.id === node.id) : false;
+
+      const qualitySub =
+        qLvl >= MAX_NODE_UPGRADE_LEVEL
+          ? `Comisión mín. (${feePct}%)`
+          : `Nv.${qLvl} -> Nv.${qLvl + 1} (${feePct}% -> ${nextFeePct}% · $${qCost})`;
+      const capSub =
+        cLvl >= MAX_NODE_UPGRADE_LEVEL
+          ? `Tope máx. (₿${cap}/ciclo)`
+          : `Nv.${cLvl} -> Nv.${cLvl + 1} (+₿${LAUNDRY_CAPACITY_STEP}/ciclo · $${cCost})`;
+
+      return {
+        kind,
+        title: nodeLabel,
+        subtitle: isConnected
+          ? `Fachada activa · Lava hasta ₿${cap}/ciclo (${feePct}% comisión)`
+          : 'Desconectada · Trázale una ruta desde Pueblo Capicúa (t)',
+        floorColor: '#EDE9FE',
+        wallColor: '#4C1D95',
+        cols: INTERIOR_COLS,
+        rows: INTERIOR_ROWS,
+        exitTiles: INTERIOR_EXIT_TILES,
+        stations: [
+          {
+            id: 'station_quality',
+            label: 'Contabilidad / Comisión',
+            sublabel: qualitySub,
+            col: 2,
+            row: 2,
+            action: 'upgrade_quality',
+            accentColor: '#7C3AED',
+          },
+          {
+            id: 'station_capacity',
+            label: 'Caja / Tope Lavado',
+            sublabel: capSub,
+            col: 5,
+            row: 2,
+            action: 'upgrade_capacity',
+            accentColor: '#D97706',
+          },
+          {
+            id: 'station_board',
+            label: 'Libros Contables',
+            sublabel: isConnected
+              ? `Pendiente: ₿${state.hotCrypto} · ${feePct}% comisión`
+              : 'Conecta desde (t) para operar',
+            col: 7,
+            row: 3,
+            action: 'inspect_node',
+            accentColor: '#0F766E',
+          },
+          {
+            id: 'prop_scale_laundry',
+            label: 'Caja Fuerte',
+            sublabel: 'Respaldo efectivo',
+            col: 1,
+            row: 1,
+            action: 'inspect_prop',
+            accentColor: '#4C1D95',
+            propVisual: 'scale',
+            subtitle: nodeLabel,
+            description:
+              'Registradora conectada a tres empresas de "hongos culinarios e infusiones". Todo cuadra al centavo ante la DIAN.',
+          },
+          {
+            id: 'prop_board_laundry',
+            label: 'Facturas Limpias',
+            sublabel: 'Doble contabilidad',
+            col: 8,
+            row: 1,
+            action: 'inspect_prop',
+            accentColor: '#7C3AED',
+            propVisual: 'board',
+            subtitle: nodeLabel,
+            description:
+              'Talonario de facturas legales por "catering vegano gourmet". Así los ₿ se vuelven pesos bancarios.',
+          },
+          {
+            id: 'prop_coffee_laundry',
+            label: 'Vitrina Spa',
+            sublabel: 'Fachada pública',
+            col: 1,
+            row: 3,
+            action: 'inspect_prop',
+            accentColor: '#92400E',
+            propVisual: 'coffee',
+            subtitle: nodeLabel,
+            description:
+              'Café de especialidad y aromatizadores de bosque para recibir a cualquier funcionario de visita.',
+          },
+        ],
+      };
+    }
   }
 }
 
@@ -1044,7 +1153,9 @@ export function interactInInterior(state: GameState): {
       const text =
         node.kind === 'market'
           ? `${node.label}: Calidad Nv.${node.qualityLevel} · Calidad de red ${state.analysis.productQuality}% · Venta $${state.analysis.effectiveSalePrice.toFixed(1)}/u.`
-          : `${node.label}: Calidad Nv.${node.qualityLevel} · Capacidad Nv.${node.capacityLevel} · Flujo máx ${state.analysis.maxFlow}.`;
+          : node.kind === 'laundry'
+            ? `${node.label}: ${getActiveLaundryNodes(state).some((n) => n.id === node.id) ? 'Activa' : 'Desconectada de (t)'} · Tope ₿${getNodeLaundryCapacity(node)}/ciclo · Comisión ${Math.round(getNodeLaundryFee(node) * 100)}% · Cripto pendiente: ₿${state.hotCrypto}.`
+            : `${node.label}: Calidad Nv.${node.qualityLevel} · Capacidad Nv.${node.capacityLevel} · Flujo máx ${state.analysis.maxFlow}.`;
       const spriteId =
         node.kind === 'market'
           ? 'node_post_market'
@@ -1052,7 +1163,9 @@ export function interactInInterior(state: GameState): {
             ? 'node_dryer'
             : node.kind === 'packer'
               ? 'node_packer'
-              : 'node_farm';
+              : node.kind === 'laundry'
+                ? 'node_house'
+                : 'node_farm';
       state.statusMessage = text;
       state.activeDialogue = {
         npcId: 'inspect',

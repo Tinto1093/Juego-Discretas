@@ -1,4 +1,5 @@
 import {
+  CRYPTO_DAG_GATEWAY_NODE_ID,
   POLLITO_NODE_ID,
   TOWN_NODE_ID,
 } from './constants';
@@ -68,6 +69,7 @@ export function setupDebugGraphScenario(state: GameState): void {
     placeEdge(state, pckNorthId, TOWN_NODE_ID, 'trail');
   }
 
+  state.cryptoEnabled = state.unlockedWebNodes.includes(CRYPTO_DAG_GATEWAY_NODE_ID);
   state.tutorialStep = 'completed';
   state.altLocked = true;
   state.analysis = evaluateNetwork(state);
@@ -99,6 +101,7 @@ export function debugUnlockAllDag(state: GameState): void {
     }
   }
 
+  state.cryptoEnabled = state.unlockedWebNodes.includes(CRYPTO_DAG_GATEWAY_NODE_ID);
   state.tutorialStep = 'completed';
   state.analysis = evaluateNetwork(state);
   state.statusMessage = `Debug: Árboles completos desbloqueados (Web ${state.unlockedWebNodes.length}/${WEB_DAG_NODES.length}, Logística ${state.unlockedLogisticsNodes.length}/${LOGISTICS_DAG_NODES.length}).`;

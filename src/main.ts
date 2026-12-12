@@ -407,7 +407,7 @@ canvas.addEventListener('mousedown', (e) => {
 
   const tool = state.activeTool;
 
-  if (tool === 'dryer' || tool === 'packer') {
+  if (tool === 'dryer' || tool === 'packer' || tool === 'laundry') {
     if (hover.cell) {
       const res = placeNode(state, tool, hover.cell.col, hover.cell.row);
       if (res.ok) saveGameState(state);
@@ -743,9 +743,12 @@ window.addEventListener('keydown', (e) => {
       setTool('packer');
       break;
     case '3':
-      setTool('trail');
+      setTool('laundry');
       break;
     case '4':
+      setTool('trail');
+      break;
+    case '5':
       setTool('delete');
       break;
     case '0':
