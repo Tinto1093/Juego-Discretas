@@ -50,7 +50,11 @@ export type InteriorPropVisual =
   | 'well'
   | 'compost'
   | 'mushroom_bed'
-  | 'table';
+  | 'table'
+  | 'plant'
+  | 'bookshelf'
+  | 'sofa'
+  | 'lamp';
 
 export type FarmTileKind =
   | 'grass'
@@ -325,6 +329,58 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
             description:
               'Solo queda café recalentado, agua con gas y un frasco de Caquita etiquetado como "champiñón laminado".',
           },
+          {
+            id: 'prop_bookshelf_home',
+            label: 'Estantería',
+            sublabel: 'Apuntes',
+            col: 3,
+            row: 1,
+            action: 'inspect_prop',
+            accentColor: '#92400E',
+            propVisual: 'bookshelf',
+            subtitle: 'Tu Casa',
+            description:
+              'Libros de grafos, cuadernos con fórmulas de Dijkstra y una novela vieja de emprendimiento.',
+          },
+          {
+            id: 'prop_sofa_home',
+            label: 'Sofá',
+            sublabel: 'Sala',
+            col: 1,
+            row: 4,
+            action: 'inspect_prop',
+            accentColor: '#B45309',
+            propVisual: 'sofa',
+            subtitle: 'Tu Casa',
+            description:
+              'Un sofá cómodo junto a la alfombra. Ideal para pensar cómo evitar el corte mínimo sin dormir.',
+          },
+          {
+            id: 'prop_plant_home',
+            label: 'Planta',
+            sublabel: 'Decoración',
+            col: 8,
+            row: 4,
+            action: 'inspect_prop',
+            accentColor: '#15803D',
+            propVisual: 'plant',
+            subtitle: 'Tu Casa',
+            description:
+              'Una monstera bien cuidada. El único cultivo legal y oficialmente aceptado de esta sala.',
+          },
+          {
+            id: 'prop_lamp_home',
+            label: 'Lámpara',
+            sublabel: 'Luz cálida',
+            col: 2,
+            row: 1,
+            action: 'inspect_prop',
+            accentColor: '#D97706',
+            propVisual: 'lamp',
+            subtitle: 'Tu Casa',
+            description:
+              'Una lámpara de pie con pantalla de tela que hace que el cuarto se sienta hogar hasta a las 3 a.m.',
+          },
         ],
       };
     }
@@ -401,6 +457,45 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
             description:
               'Café tan espeso que podría levantar un servidor caído sin reiniciar el sistema.',
           },
+          {
+            id: 'prop_bookshelf_dev',
+            label: 'Estantería',
+            sublabel: 'Manga y código',
+            col: 6,
+            row: 1,
+            action: 'inspect_prop',
+            accentColor: '#6366F1',
+            propVisual: 'bookshelf',
+            subtitle: 'Cuarto Tech',
+            description:
+              'Tomos de algoritmos, stickers de Linux y dos figuras coleccionables de ponis moradas.',
+          },
+          {
+            id: 'prop_sofa_dev',
+            label: 'Sofá Gamer',
+            sublabel: 'Zona chill',
+            col: 1,
+            row: 4,
+            action: 'inspect_prop',
+            accentColor: '#7C3AED',
+            propVisual: 'sofa',
+            subtitle: 'Cuarto Tech',
+            description:
+              'Cojines morados hundidos después de 48 horas seguidas depurando el carrito de la tienda.',
+          },
+          {
+            id: 'prop_plant_dev',
+            label: 'Planta LED',
+            sublabel: 'Decoración',
+            col: 8,
+            row: 1,
+            action: 'inspect_prop',
+            accentColor: '#22D3EE',
+            propVisual: 'plant',
+            subtitle: 'Cuarto Tech',
+            description:
+              'Una suculenta iluminada solo por la luz RGB de los servidores de Carlitos.',
+          },
         ],
       };
 
@@ -462,6 +557,45 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
             subtitle: 'Comisaría',
             description:
               'Mientras Vargas hace fila en la cafetera, tus envíos rotan tranquilos por los buzones del río.',
+          },
+          {
+            id: 'prop_bookshelf_police',
+            label: 'Archivos',
+            sublabel: 'Normativa',
+            col: 3,
+            row: 1,
+            action: 'inspect_prop',
+            accentColor: '#1E3A5F',
+            propVisual: 'bookshelf',
+            subtitle: 'Comisaría',
+            description:
+              'Carpetas amarillas con el código municipal y un diccionario de hongos silvestres sin abrir.',
+          },
+          {
+            id: 'prop_plant_police',
+            label: 'Maceta',
+            sublabel: 'Recepción',
+            col: 1,
+            row: 4,
+            action: 'inspect_prop',
+            accentColor: '#15803D',
+            propVisual: 'plant',
+            subtitle: 'Comisaría',
+            description:
+              'Un helecho de plástico que lleva diez años en la comisaría recibiendo más cariño que los expedientes.',
+          },
+          {
+            id: 'prop_lamp_police',
+            label: 'Lámpara',
+            sublabel: 'Oficina',
+            col: 8,
+            row: 4,
+            action: 'inspect_prop',
+            accentColor: '#D97706',
+            propVisual: 'lamp',
+            subtitle: 'Comisaría',
+            description:
+              'Ilumina la esquina de los archivos y le da aire de serie policiaca al turno de noche.',
           },
         ],
       };

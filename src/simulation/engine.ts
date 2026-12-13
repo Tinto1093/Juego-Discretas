@@ -1716,6 +1716,7 @@ export function resetGameState(state: GameState): void {
   const fresh = createInitialGameState();
   Object.assign(state, fresh);
   state.settings = preservedSettings;
+  state.titleMenuOpen = false;
   state.introOpen = false;
   state.introSeen = true;
   clearSavedGameState();

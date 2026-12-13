@@ -37,6 +37,7 @@ export interface ModalCallbacks {
   onShowAltInNetwork: () => void;
   onFitView: () => void;
   onReset: () => void;
+  onOpenTitleMenu: () => void;
 }
 
 const WEB_BRANCH_ORDER: WebBranchId[] = [
@@ -1170,6 +1171,10 @@ export class ModalController {
       makeNav('Opciones', this.pauseTab === 'options', () => {
         this.pauseTab = 'options';
         this.update(state);
+      }),
+      makeNav('Menú de inicio', false, () => {
+        this.disarmResetConfirm();
+        this.callbacks.onOpenTitleMenu();
       }),
     );
 

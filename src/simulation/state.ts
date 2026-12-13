@@ -9,7 +9,6 @@ import {
   POLICE_PATROL_ROUTES,
   TOWN_MAILBOX_DEFS,
   TOWN_NODE_ID,
-  TOWN_SPAWN,
   ZONE_PRODUCER_DEFS,
   type NodeKind,
   type PolicePatrolTemplate,
@@ -363,7 +362,7 @@ export function createInitialGameState(): GameState {
     lastCycleReport: null,
     statusMessage: `Habla con Carlitos en Pueblo Capicúa para descubrir a tu primer proveedor (${MILESTONES[0].name}).`,
     analysis: createEmptyAnalysis(),
-    viewMode: 'town',
+    viewMode: 'interior',
     previousViewMode: 'town',
     currentNodeId: TOWN_NODE_ID,
     tutorialStep: 'talk_carlitos',
@@ -391,9 +390,9 @@ export function createInitialGameState(): GameState {
       lastRushSource: null,
     },
     town: {
-      playerX: TOWN_SPAWN.x,
-      playerY: TOWN_SPAWN.y,
-      facing: TOWN_SPAWN.facing,
+      playerX: 7.5,
+      playerY: 9.2,
+      facing: 'down',
       walkPhase: 0,
       isMoving: false,
       rawMushrooms: 0,
@@ -417,7 +416,16 @@ export function createInitialGameState(): GameState {
       officers: [createPoliceOfficerFromTemplate(POLICE_PATROL_ROUTES[0])],
       restaurantInaugurated: false,
     },
-    interior: null,
+    interior: {
+      kind: 'player_house',
+      nodeId: null,
+      returnView: 'town',
+      playerX: 4.5,
+      playerY: 4.2,
+      facing: 'down',
+      walkPhase: 0,
+      isMoving: false,
+    },
   };
 }
 

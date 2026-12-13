@@ -280,7 +280,8 @@ describe('Ciclo manual en el pueblo (R4/R5)', () => {
   it('inicia en viewMode town con reputación 2.0 y ejecuta Pollito -> Carlitos -> Correo con reseña 1★', () => {
     const state = createInitialGameState();
 
-    expect(state.viewMode).toBe('town');
+    expect(state.viewMode).toBe('interior');
+    expect(state.interior?.kind).toBe('player_house');
     expect(state.reputation).toBe(INITIAL_REPUTATION);
     expect(state.reputation).toBe(2.0);
     expect(state.town.rawMushrooms).toBe(0);
@@ -719,11 +720,11 @@ describe('Mapa de la ciudad 40x32, colisiones, salidas e interacciones', () => {
       }
     }
 
-    // 10. Coherencia de state.town.mailboxes, MAILBOX_COORDS (vía walkability), TOWN_SPAWN y alcanzabilidad completa
+    // 10. Coherencia de state.town.mailboxes, MAILBOX_COORDS (vía walkability), spawn en puerta de tu casa y alcanzabilidad completa
     const state = createInitialGameState();
-    expect(state.town.playerX).toBe(TOWN_SPAWN.x);
-    expect(state.town.playerY).toBe(TOWN_SPAWN.y);
-    expect(state.town.facing).toBe(TOWN_SPAWN.facing);
+    expect(state.town.playerX).toBe(7.5);
+    expect(state.town.playerY).toBe(9.2);
+    expect(state.town.facing).toBe('down');
 
     const spawnCol = Math.floor(TOWN_SPAWN.x);
     const spawnRow = Math.floor(TOWN_SPAWN.y);

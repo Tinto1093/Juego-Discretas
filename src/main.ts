@@ -331,8 +331,23 @@ modals = new ModalController(hudRoot, sprites, {
   onReset: () => {
     selectedEdgeId = null;
     resetGameState(state);
+    state.titleMenuOpen = false;
     clearHeldInputs();
     fitCamera();
+    syncUi();
+  },
+  onOpenTitleMenu: () => {
+    saveGameState(state);
+    state.paused = false;
+    state.characterMenuOpen = false;
+    state.graphModalOpen = false;
+    state.carlitosPcOpen = false;
+    state.activeDialogue = null;
+    state.titleMenuOpen = true;
+    clearHeldInputs();
+    if (!titleAudio.isMuted()) {
+      titleAudio.start();
+    }
     syncUi();
   },
 });
