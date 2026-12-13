@@ -1413,7 +1413,7 @@ describe('Interacciones ampliadas [E] en pueblo e interiores (R1)', () => {
       { name: 'water', x: 34.6, y: 5.5, facing: 'right', expectedCategory: 'water' },
       { name: 'fountain', x: 17.5, y: 16.5, facing: 'right', expectedCategory: 'fountain', expectedId: 'inspect_fountain' },
       { name: 'fence', x: 25.5, y: 23.6, facing: 'down', expectedCategory: 'fence' },
-      { name: 'sign_plaza', x: 17.5, y: 14.5, facing: 'up', expectedCategory: 'sign', expectedId: 'sign_plaza' },
+      { name: 'sign_plaza', x: 16.5, y: 14.5, facing: 'up', expectedCategory: 'sign', expectedId: 'sign_plaza' },
       { name: 'exit_gate', x: 0.8, y: 16.5, facing: 'left', expectedCategory: 'sign', expectedId: 'inspect_exit_gate' },
       { name: 'empty_cafe', x: 11.5, y: 8.5, facing: 'up', expectedCategory: 'building', expectedId: 'inspect_empty_cafe' },
       { name: 'player_house_wall', x: 6.5, y: 4.4, facing: 'down', expectedCategory: 'building', expectedId: 'inspect_player_house' },

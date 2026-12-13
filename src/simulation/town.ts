@@ -130,7 +130,7 @@ export const TOWN_SIGNS: ReadonlyArray<TownSignDef> = [
   {
     id: 'sign_plaza',
     label: 'Cartel Plaza',
-    col: 17,
+    col: 16,
     row: 14,
     description:
       'Cartel de Plaza Capicúa: "Se lee igual de ida que de vuelta, igual que tus transferencias cripto".',
