@@ -11,6 +11,7 @@
 - **Principio de gameplay (KISS):** *el jugador hace TODO; la matemática simula y evalúa (nunca juega por el jugador).* El jugador camina, recolecta, coloca nodos, traza aristas y gestiona su red; los algoritmos de grafos calculan rutas, flujo máximo, corte mínimo, MST y DAG.
 - **Workflow activo:** `.agents/rules/workflow.md` (modo `ponytail` `full`: cambio mínimo completo, sin sobre-ingeniería, comentar límites conocidos como `shortcut: <límite>, <cuándo escalar>`).
 - **Sincronización Git:** ejecutar siempre `git fetch origin` antes de editar o hacer `push` para revisar si otros compañeros subieron cambios (`git log HEAD..origin/main`).
+- **Auto-despliegue a la web:** al terminar cualquier cambio en el proyecto, ejecutar automáticamente `npm test`, `npm run build`, `git add`, `git commit` y `git push origin main` (previo `git fetch origin`) para que se publique en GitHub Pages (`https://tinto1093.github.io/Juego-Discretas/`).
 
 ### Invariantes Técnicos que NO se Pueden Romper
 1. `src/core/graph/` es **100% puro** (cero imports de `DOM`, `window`, `document`, `Canvas` o UI).
