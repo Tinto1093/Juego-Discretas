@@ -271,6 +271,7 @@ export interface GameState {
   carlitosPcOpen: boolean;
   graphModalOpen: boolean;
   characterMenuOpen: boolean;
+  titleMenuOpen: boolean;
   introOpen: boolean;
   introSeen: boolean;
   debugMode: boolean;
@@ -374,6 +375,7 @@ export function createInitialGameState(): GameState {
     carlitosPcOpen: false,
     graphModalOpen: false,
     characterMenuOpen: false,
+    titleMenuOpen: true,
     introOpen: true,
     introSeen: false,
     debugMode: false,

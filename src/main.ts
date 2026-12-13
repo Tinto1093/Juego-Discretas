@@ -1,9 +1,11 @@
 import './ui/styles.css';
 import type { EdgeId } from './core/graph';
+import { TitleAudioController } from './audio/titleAudio';
 import { Camera2D } from './render/camera';
 import { InteriorRenderer } from './render/interiorRenderer';
 import { GameRenderer, type HoverState } from './render/renderer';
 import { SpriteRegistry } from './render/spriteRegistry';
+import { renderTitleScene } from './render/titleScene';
 import { TownRenderer } from './render/townRenderer';
 import {
   POLLITO_NODE_ID,
@@ -40,7 +42,7 @@ import {
   moveInteriorPlayer,
 } from './simulation/interiors';
 import { getCell, tileCenterPx } from './simulation/map';
-import { loadGameState, saveGameState } from './simulation/persistence';
+import { hasSavedGame, loadGameState, saveGameState } from './simulation/persistence';
 import { createInitialGameState, type ToolMode } from './simulation/state';
 import {
   applyDialogueOption,
@@ -51,6 +53,7 @@ import {
 } from './simulation/town';
 import { HudController } from './ui/hud';
 import { ModalController } from './ui/modals';
+import { TitleMenuController } from './ui/titleMenu';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -60,6 +63,8 @@ const state =
   loadGameState((loaded) => {
     loaded.analysis = evaluateNetwork(loaded);
   }) ?? createInitialGameState();
+state.titleMenuOpen = true;
+const titleAudio = new TitleAudioController();
 const camera = new Camera2D();
 const sprites = new SpriteRegistry();
 sprites.preloadAll();
@@ -76,6 +81,7 @@ function fitCamera(): void {
 
 let hud: HudController;
 let modals: ModalController;
+let titleMenu: TitleMenuController;
 
 let isPanning = false;
 let panLastX = 0;
@@ -124,10 +130,12 @@ function syncUi(): void {
   hud.update(state, selectedEdgeId, modals.isLogisticsTreeOpen());
   hud.updateTileTooltip(state, hover);
   modals.update(state);
+  titleMenu.update(state);
 }
 
 function isUiOverlayOpen(): boolean {
   return (
+    state.titleMenuOpen ||
     state.introOpen ||
     state.carlitosPcOpen ||
     modals.isLogisticsTreeOpen() ||
@@ -325,6 +333,45 @@ modals = new ModalController(hudRoot, sprites, {
     resetGameState(state);
     clearHeldInputs();
     fitCamera();
+    syncUi();
+  },
+});
+
+titleMenu = new TitleMenuController(hudRoot, titleAudio, {
+  hasSavedGame: () => hasSavedGame(),
+  onContinue: () => {
+    titleAudio.fadeOutAndStop();
+    state.titleMenuOpen = false;
+    fitCamera();
+    syncUi();
+  },
+  onNewGame: () => {
+    titleAudio.fadeOutAndStop();
+    selectedEdgeId = null;
+    resetGameState(state);
+    state.titleMenuOpen = false;
+    state.introOpen = true;
+    state.introSeen = false;
+    clearHeldInputs();
+    fitCamera();
+    syncUi();
+  },
+  onReplayIntro: () => {
+    titleAudio.fadeOutAndStop();
+    state.titleMenuOpen = false;
+    state.introOpen = true;
+    clearHeldInputs();
+    fitCamera();
+    syncUi();
+  },
+  onToggleSpeed: () => {
+    state.speedMultiplier = state.speedMultiplier === 1 ? 2 : 1;
+    saveGameState(state);
+    syncUi();
+  },
+  onToggleTypewriter: () => {
+    state.settings.typewriterEnabled = !state.settings.typewriterEnabled;
+    saveGameState(state);
     syncUi();
   },
 });
@@ -562,6 +609,14 @@ window.addEventListener('keydown', (e) => {
     if (!isUiOverlayOpen() && !e.repeat) {
       const nextView = state.viewMode === 'network' ? 'town' : 'network';
       switchView(nextView);
+    }
+    return;
+  }
+
+  if (state.titleMenuOpen) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      titleMenu.closeSubpanel(state);
     }
     return;
   }
@@ -847,6 +902,16 @@ function frame(now: number): void {
     } else if (lastNearbyKey !== 'network') {
       lastNearbyKey = 'network';
     }
+  }
+
+  if (state.titleMenuOpen) {
+    if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    renderTitleScene(ctx, canvas, elapsedSec);
+    requestAnimationFrame(frame);
+    return;
   }
 
   const cycleFinished = advanceSimulation(state, dt);

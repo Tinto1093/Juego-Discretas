@@ -339,6 +339,7 @@ export function saveGameState(state: GameState, storage?: Storage): boolean {
       carlitosPcOpen: false,
       graphModalOpen: false,
       characterMenuOpen: false,
+      titleMenuOpen: false,
       introOpen: false,
       activeDialogue: null,
       town: {
@@ -552,6 +553,7 @@ export function loadGameState(
       carlitosPcOpen: false,
       graphModalOpen: false,
       characterMenuOpen: false,
+      titleMenuOpen: false,
       introOpen: !introSeen,
       introSeen,
       debugMode: typeof saved.debugMode === 'boolean' ? saved.debugMode : base.debugMode,
@@ -618,6 +620,23 @@ export function loadGameState(
     return state;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Returns true if a valid save envelope with matching SAVE_VERSION exists in Storage.
+ */
+export function hasSavedGame(storage?: Storage): boolean {
+  const targetStorage = resolveStorage(storage);
+  if (!targetStorage) return false;
+
+  try {
+    const raw = targetStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) && parsed.version === SAVE_VERSION && isRecord(parsed.state);
+  } catch {
+    return false;
   }
 }
 

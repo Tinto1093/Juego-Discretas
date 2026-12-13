@@ -32,6 +32,8 @@ dist/
 build/
 out/
 coverage/
+test-results/
+playwright-report/
 
 # Node.js / Web
 node_modules/
