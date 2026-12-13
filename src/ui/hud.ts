@@ -21,6 +21,7 @@ import {
   getNextEdgeUpgradeKind,
   getNodeAtCell,
   getNodeById,
+  isValidStageLink,
 } from '../simulation/engine';
 import { computeLogisticsEffects } from '../simulation/logisticsTree';
 import { getBiomeBonusForNode, getCell, getMushroomSpecForTerrain } from '../simulation/map';
@@ -145,6 +146,8 @@ const NETWORK_ERROR_PREFIXES = [
   'Los hongos del Proveedor',
   'El producto seco',
   'Conexión logística no válida',
+  'No se puede conectar ',
+  'La ruta ',
   'No se permiten auto-lazos',
   'Selecciona dos nodos',
   'Máximo ',
@@ -215,6 +218,7 @@ export class HudController {
 
   private buildDom(): void {
     this.root.innerHTML = '';
+    this.root.dataset.view = 'town';
 
     const topRow = document.createElement('div');
     topRow.className = 'hud-top-row';
@@ -455,6 +459,7 @@ export class HudController {
     selectedEdgeId: EdgeId | null = null,
     logisticsOpen = false,
   ): void {
+    this.root.dataset.view = state.viewMode;
     this.kpiBudget.textContent = `$${state.budget}`;
 
     this.kpiReputation.textContent = `${state.reputation.toFixed(1)}★`;
@@ -538,6 +543,9 @@ export class HudController {
         this.networkFeedbackEl.style.display = 'none';
       }
     } else {
+      for (const btn of this.toolButtons.values()) {
+        btn.classList.remove('tutorial-focus');
+      }
       this.networkFeedbackEl.style.display = 'none';
     }
 
@@ -571,6 +579,7 @@ export class HudController {
       state.viewMode,
       state.budget,
       state.selectedEdgeStartNodeId ?? '',
+      state.draftEdgePath?.length ?? 0,
       cellNode ? `${cellNode.id}:${cellNode.discovered ? 1 : 0}` : 'none',
     ].join('|');
 
@@ -598,23 +607,35 @@ export class HudController {
     } else if (state.activeTool === 'trail') {
       if (cellNode && cellNode.discovered) {
         const bonus = getBiomeBonusForNode(cell.terrain, cellNode.kind);
+        const startNode = state.selectedEdgeStartNodeId
+          ? getNodeById(state, state.selectedEdgeStartNodeId)
+          : undefined;
+        const linkCheck =
+          startNode && startNode.id !== cellNode.id
+            ? isValidStageLink(startNode.kind, cellNode.kind)
+            : null;
+        const statusOk = linkCheck ? linkCheck.ok : cellNode.kind !== 'market' || Boolean(startNode);
+        const statusMsg =
+          state.selectedEdgeStartNodeId === cellNode.id
+            ? 'Origen seleccionado (clic o Esc para cancelar)'
+            : startNode
+              ? linkCheck && !linkCheck.ok
+                ? (linkCheck.reason ?? 'Etapa inválida')
+                : `Clic o suelta aquí para conectar hacia ${cellNode.label}`
+              : cellNode.kind === 'market'
+                ? 'El Mercado (t) es sumidero: inicia en Proveedor, Secadero o Empaque'
+                : `Clic o arrastra desde ${cellNode.label} para trazar ruta`;
         toolRowHtml = `
           ${bonus.label ? `<div class="tile-tt-bonus active">${bonus.label}</div>` : ''}
-          <div class="tile-tt-status ok">${
-            state.selectedEdgeStartNodeId === cellNode.id
-              ? 'Origen seleccionado (clic para cancelar)'
-              : state.selectedEdgeStartNodeId
-                ? `Clic para conectar hacia ${cellNode.label}`
-                : `Clic para iniciar ruta desde ${cellNode.label}`
-          }</div>
+          <div class="tile-tt-status ${statusOk ? 'ok' : 'bad'}">${statusMsg}</div>
         `;
       } else {
         toolRowHtml = `
-          <div class="tile-tt-bonus">Tramo por ${biomeName}: factor w(e)=${weight}</div>
+          <div class="tile-tt-bonus">Casilla de ${biomeName}: suma +${weight} al peso w(e)</div>
           <div class="tile-tt-status">${
             state.selectedEdgeStartNodeId
-              ? 'Haz clic en un nodo destino'
-              : 'Selecciona un nodo origen para trazar ruta'
+              ? 'Arrastra o haz clic para fijar giro (Clic der. deshace)'
+              : 'Selecciona un nodo origen para trazar ruta casilla a casilla'
           }</div>
         `;
       }
@@ -831,6 +852,7 @@ export class HudController {
     stats.className = 'inspector-stats';
     stats.innerHTML = `
       <div class="inspector-row"><span>Tipo</span><strong>${EDGE_UPGRADE_LABELS[edge.kind]}</strong></div>
+      <div class="inspector-row"><span>Casillas</span><strong>${edge.path?.length ?? 0} tiles</strong></div>
       <div class="inspector-row"><span>Biomas</span><strong>${biomesText}</strong></div>
       <div class="inspector-row"><span>Cruces de bioma</span><strong>${edge.biomeCrossings}</strong></div>
       <div class="inspector-row"><span>Peaje</span><strong>${tollText}</strong></div>
@@ -986,7 +1008,18 @@ export class HudController {
 
   private getNetworkFeedback(state: GameState): { text: string; isError: boolean } | null {
     if (state.selectedEdgeStartNodeId !== null) {
-      return { text: 'Haz clic en el nodo destino (Esc cancela).', isError: false };
+      const msg = state.statusMessage.trim();
+      if (msg && NETWORK_ERROR_PREFIXES.some((prefix) => msg.startsWith(prefix))) {
+        return { text: msg, isError: true };
+      }
+      const steps = state.draftEdgePath?.length ?? 0;
+      return {
+        text:
+          steps > 1
+            ? `Trazando ruta (${steps} casillas fijadas) · Clic en nodo destino, Clic der. deshace, Esc cancela.`
+            : 'Traza la ruta por las casillas hacia el nodo destino (arrastra o haz clic · Esc cancela).',
+        isError: false,
+      };
     }
     const msg = state.statusMessage.trim();
     const tollsPaid = state.lastCycleReport?.tollsPaid ?? 0;

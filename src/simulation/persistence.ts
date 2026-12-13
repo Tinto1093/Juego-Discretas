@@ -1,6 +1,14 @@
 import type { EdgeKind, TerrainType } from '../core/graph';
+import { NODE_SPECS } from './constants';
 import { LOGISTICS_DAG_NODES } from './logisticsTree';
-import { createValleyMap } from './map';
+import {
+  computeEdgeMetrics,
+  createValleyMap,
+  getCell,
+  validateTilePath,
+  type TileCoord,
+  type WorldMap,
+} from './map';
 import {
   createEmptyAnalysis,
   createInitialGameState,
@@ -132,6 +140,18 @@ function sanitizeNodes(raw: unknown): SimNode[] | null {
   return nodes;
 }
 
+function sanitizeTilePath(raw: unknown): TileCoord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TileCoord[] = [];
+  for (const step of raw) {
+    if (!isRecord(step) || !isFiniteNum(step.col) || !isFiniteNum(step.row)) {
+      return [];
+    }
+    out.push({ col: Math.floor(step.col), row: Math.floor(step.row) });
+  }
+  return out;
+}
+
 function sanitizeEdges(raw: unknown): SimEdge[] | null {
   if (!Array.isArray(raw)) return null;
   const edges: SimEdge[] = [];
@@ -161,12 +181,14 @@ function sanitizeEdges(raw: unknown): SimEdge[] | null {
     const biomeCrossings =
       isFiniteNum(item.biomeCrossings) && item.biomeCrossings >= 0 ? item.biomeCrossings : 0;
     const toll = isFiniteNum(item.toll) && item.toll >= 0 ? item.toll : 0;
+    const path = sanitizeTilePath(item.path);
 
     edges.push({
       id: item.id,
       from: item.from,
       to: item.to,
       kind: item.kind as EdgeKind,
+      path,
       weight: item.weight,
       capacity: item.capacity,
       cost: item.cost,
@@ -178,6 +200,43 @@ function sanitizeEdges(raw: unknown): SimEdge[] | null {
     });
   }
   return edges;
+}
+
+function normalizeLoadedEdges(edges: SimEdge[], nodes: SimNode[], map: WorldMap): SimEdge[] {
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const validEdges: SimEdge[] = [];
+  for (const edge of edges) {
+    const fromNode = nodeById.get(edge.from);
+    const toNode = nodeById.get(edge.to);
+    if (!fromNode || !toNode) continue;
+    if (NODE_SPECS[toNode.kind].stage - NODE_SPECS[fromNode.kind].stage !== 1) continue;
+
+    const fromCoord: TileCoord = { col: fromNode.col, row: fromNode.row };
+    const toCoord: TileCoord = { col: toNode.col, row: toNode.row };
+    const hasValidPath =
+      edge.path.length >= 2 && validateTilePath(map, fromCoord, toCoord, edge.path).ok;
+
+    if (hasValidPath) {
+      validEdges.push(edge);
+      continue;
+    }
+
+    const originTerrain =
+      fromNode.kind === 'source'
+        ? getCell(map, fromNode.col, fromNode.row)?.terrain
+        : undefined;
+    const rebuilt = computeEdgeMetrics(map, fromCoord, toCoord, edge.kind, originTerrain);
+    validEdges.push({
+      ...edge,
+      path: rebuilt.path,
+      weight: rebuilt.weight,
+      cost: rebuilt.buildCost,
+      crossedBiomes: rebuilt.crossedBiomes,
+      biomeCrossings: rebuilt.biomeCrossings,
+      toll: rebuilt.toll,
+    });
+  }
+  return validEdges;
 }
 
 function sanitizeNews(raw: unknown): NewsItem[] {
@@ -340,6 +399,7 @@ export function saveGameState(state: GameState, storage?: Storage): boolean {
       paused: false,
       altHeld: false,
       selectedEdgeStartNodeId: null,
+      draftEdgePath: [],
       carlitosPcOpen: false,
       graphModalOpen: false,
       characterMenuOpen: false,
@@ -507,12 +567,15 @@ export function loadGameState(
     const introSeen =
       typeof saved.introSeen === 'boolean' ? saved.introSeen : hasLegacyProgress;
 
+    const map = createValleyMap();
+    const normalizedEdges = normalizeLoadedEdges(edges, nodes, map);
+
     const state: GameState = {
       ...base,
-      map: createValleyMap(),
+      map,
       analysis: createEmptyAnalysis(),
       nodes,
-      edges,
+      edges: normalizedEdges,
       nextNodeSeq: saved.nextNodeSeq,
       nextEdgeSeq: saved.nextEdgeSeq,
       budget: saved.budget,
@@ -534,6 +597,7 @@ export function loadGameState(
           ? (saved.activeTool as ToolMode)
           : base.activeTool,
       selectedEdgeStartNodeId: null,
+      draftEdgePath: [],
       selectedNodeId:
         typeof saved.selectedNodeId === 'string' && nodes.some((n) => n.id === saved.selectedNodeId)
           ? saved.selectedNodeId

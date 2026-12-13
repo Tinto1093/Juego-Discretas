@@ -490,7 +490,7 @@ table {
 /* Hotbar inferior solo en vista Red */
 .toolbar {
   pointer-events: auto;
-  display: flex;
+  display: none;
   align-items: center;
   gap: 6px;
   background: var(--wood-frame);
@@ -503,6 +503,15 @@ table {
   flex-wrap: wrap;
   justify-content: center;
   font-size: 13px;
+}
+
+#hud-root:not([data-view="network"]) .toolbar,
+#hud-root:not([data-view="network"]) .hud-build-panel,
+#hud-root:not([data-view="network"]) .network-inspector,
+#hud-root:not([data-view="network"]) .hud-tile-tooltip,
+#hud-root:not([data-view="network"]) .hud-network-feedback,
+#hud-root:not([data-view="network"]) .alt-legend {
+  display: none !important;
 }
 
 .toolbar-group {

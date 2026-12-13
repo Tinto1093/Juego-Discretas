@@ -13,7 +13,7 @@ import {
   type NodeKind,
   type PolicePatrolTemplate,
 } from './constants';
-import { createValleyMap, type WorldMap } from './map';
+import { createValleyMap, type TileCoord, type WorldMap } from './map';
 
 export type ToolMode =
   | 'select'
@@ -183,6 +183,7 @@ export interface SimEdge {
   from: NodeId;
   to: NodeId;
   kind: EdgeKind;
+  path: TileCoord[];
   weight: number;
   capacity: number;
   cost: number;
@@ -252,6 +253,7 @@ export interface GameState {
   milestoneCompleted: boolean;
   activeTool: ToolMode;
   selectedEdgeStartNodeId: NodeId | null;
+  draftEdgePath: TileCoord[];
   selectedNodeId: NodeId | null;
   altHeld: boolean;
   altLocked: boolean;
@@ -359,6 +361,7 @@ export function createInitialGameState(): GameState {
     milestoneCompleted: false,
     activeTool: 'select',
     selectedEdgeStartNodeId: null,
+    draftEdgePath: [],
     selectedNodeId: null,
     altHeld: false,
     altLocked: false,

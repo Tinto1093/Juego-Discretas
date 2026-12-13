@@ -2,7 +2,7 @@ import type { EdgeId } from '../core/graph';
 import { getEffectiveEdgeCapacity } from '../simulation/engine';
 import type { GameState } from '../simulation/state';
 import { tileCenterPx } from '../simulation/map';
-import type { EdgeCurve } from './geometry';
+import { traceEdgeCurve, type EdgeCurve } from './geometry';
 
 export function renderAltOverlay(
   ctx: CanvasRenderingContext2D,
@@ -26,9 +26,8 @@ export function renderAltOverlay(
     ctx.strokeStyle = 'rgba(37, 99, 235, 0.85)';
     ctx.lineWidth = 10;
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(curve.p0.x, curve.p0.y);
-    ctx.quadraticCurveTo(curve.cp.x, curve.cp.y, curve.p1.x, curve.p1.y);
+    ctx.lineJoin = 'round';
+    traceEdgeCurve(ctx, curve);
     ctx.stroke();
     ctx.restore();
   }
@@ -40,10 +39,9 @@ export function renderAltOverlay(
     ctx.save();
     ctx.strokeStyle = '#DC2626';
     ctx.lineWidth = 3.5;
+    ctx.lineJoin = 'round';
     ctx.setLineDash([7, 5]);
-    ctx.beginPath();
-    ctx.moveTo(curve.p0.x, curve.p0.y);
-    ctx.quadraticCurveTo(curve.cp.x, curve.cp.y, curve.p1.x, curve.p1.y);
+    traceEdgeCurve(ctx, curve);
     ctx.stroke();
     ctx.restore();
   }

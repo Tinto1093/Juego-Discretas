@@ -1,11 +1,22 @@
 // Comprueba en el código los resultados de docs/modelo.md.
 import { describe, expect, it } from 'vitest';
-import { Graph, runEdmondsKarp, runKruskalMST, validateDag } from '../../src/core/graph';
+import {
+  Graph,
+  TERRAIN_WEIGHTS,
+  runEdmondsKarp,
+  runKruskalMST,
+  validateDag,
+} from '../../src/core/graph';
 import { LOGISTICS_DAG_NODES } from '../../src/simulation/logisticsTree';
 import { WEB_DAG_NODES } from '../../src/simulation/webTree';
 import { computeMilestoneDemand, NODE_SPECS, type NodeKind } from '../../src/simulation/constants';
 import { isValidStageLink } from '../../src/simulation/engine';
-import { computeEdgeMetrics, createValleyMap } from '../../src/simulation/map';
+import {
+  computeEdgeMetrics,
+  createValleyMap,
+  validateTilePath,
+  type TileCoord,
+} from '../../src/simulation/map';
 
 const KINDS: NodeKind[] = ['source', 'dryer', 'packer', 'market'];
 
@@ -18,16 +29,17 @@ function rng(seed: number): () => number {
   };
 }
 
-describe('Proposición 1: relación R y paso obligado por secadero y empaque', () => {
-  it('R coincide con σ(b) − σ(a) ∈ {0,1}, a ≠ t y (a,b) ≠ (s,s)', () => {
+describe('Proposición 1: relación R estricta por etapas consecutivas y paso obligado por secadero y empaque', () => {
+  it('R coincide exactamente con σ(b) − σ(a) = 1 (prohíbe SEC->SEC y EMP->EMP)', () => {
     for (const a of KINDS) {
       for (const b of KINDS) {
         const diff = NODE_SPECS[b].stage - NODE_SPECS[a].stage;
-        const expected =
-          (diff === 0 || diff === 1) && a !== 'market' && !(a === 'source' && b === 'source');
+        const expected = diff === 1;
         expect(isValidStageLink(a, b).ok).toBe(expected);
       }
     }
+    expect(isValidStageLink('dryer', 'dryer').ok).toBe(false);
+    expect(isValidStageLink('packer', 'packer').ok).toBe(false);
   });
 
   it('sin secaderos (o sin empaques) no hay camino de bosque a mercado', () => {
@@ -46,6 +58,67 @@ describe('Proposición 1: relación R y paso obligado por secadero y empaque', (
       }
       expect(reached.has('market')).toBe(false);
     }
+  });
+});
+
+describe('Sección 2.4: caminos discretos ortogonales y suma exacta de pesos por casilla', () => {
+  it('el peso de una ruta es exactamente la suma de los pesos individuales de sus casillas y rechaza diagonales/lazos', () => {
+    const map = createValleyMap();
+    // Configurar un pequeño tablero controlado alrededor de (10..12, 10..11)
+    map.cells[10][10].terrain = 'meadow'; // 1
+    map.cells[10][11].terrain = 'mountain'; // 6
+    map.cells[10][12].terrain = 'meadow'; // 1
+    map.cells[11][10].terrain = 'meadow'; // 1
+    map.cells[11][11].terrain = 'forest'; // 2
+    map.cells[11][12].terrain = 'meadow'; // 1
+
+    const from: TileCoord = { col: 10, row: 10 };
+    const to: TileCoord = { col: 12, row: 10 };
+
+    // Ruta recta por montaña: (10,10)[1] -> (11,10)[6] -> (12,10)[1] => 1 + 6 + 1 = 8
+    const mountainPath: TileCoord[] = [
+      { col: 10, row: 10 },
+      { col: 11, row: 10 },
+      { col: 12, row: 10 },
+    ];
+    expect(validateTilePath(map, from, to, mountainPath).ok).toBe(true);
+    const mDirect = computeEdgeMetrics(map, from, to, 'trail', undefined, mountainPath);
+    expect(mDirect.weight).toBe(
+      TERRAIN_WEIGHTS.meadow + TERRAIN_WEIGHTS.mountain + TERRAIN_WEIGHTS.meadow,
+    );
+    expect(mDirect.weight).toBe(8);
+    expect(mDirect.biomeCrossings).toBe(2);
+
+    // Rodeo discreto por abajo: (10,10)[1] -> (10,11)[1] -> (11,11)[2] -> (12,11)[1] -> (12,10)[1] => 6 < 8
+    const detourPath: TileCoord[] = [
+      { col: 10, row: 10 },
+      { col: 10, row: 11 },
+      { col: 11, row: 11 },
+      { col: 12, row: 11 },
+      { col: 12, row: 10 },
+    ];
+    expect(validateTilePath(map, from, to, detourPath).ok).toBe(true);
+    const mDetour = computeEdgeMetrics(map, from, to, 'trail', undefined, detourPath);
+    expect(mDetour.weight).toBe(1 + 1 + 2 + 1 + 1);
+    expect(mDetour.weight).toBeLessThan(mDirect.weight);
+
+    // Rechaza paso en diagonal y casillas repetidas
+    expect(
+      validateTilePath(map, from, to, [
+        { col: 10, row: 10 },
+        { col: 11, row: 11 }, // diagonal!
+        { col: 12, row: 10 },
+      ]).ok,
+    ).toBe(false);
+    expect(
+      validateTilePath(map, from, to, [
+        { col: 10, row: 10 },
+        { col: 11, row: 10 },
+        { col: 10, row: 10 }, // repetida!
+        { col: 11, row: 10 },
+        { col: 12, row: 10 },
+      ]).ok,
+    ).toBe(false);
   });
 });
 

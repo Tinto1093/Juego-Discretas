@@ -887,27 +887,28 @@ describe('Interiores 10x7 y mejoras por nodo', () => {
 });
 
 describe('Propagación de calidad, seguridad ante ciclos, DAG web y reputación', () => {
-  it('propaga calidad con bonos de bioma y evita bucles infinitos o inflación por ciclos en dryer/packer', () => {
+  it('propaga calidad con bonos de bioma y prohíbe enlaces intra-etapa dryer->dryer y packer->packer', () => {
     const state = createInitialGameState();
     const { dryerId, packerId } = buildBasicChain(state);
     expect(state.analysis.productQuality).toBe(80);
 
-    // Agregar dryer2 y packer2 formando ciclos bidireccionales dryer1 <-> dryer2 y packer1 <-> packer2
+    // Agregar dryer2 y packer2 y verificar que el juego rechaza conectar SEC->SEC y EMP->EMP
     expect(placeNode(state, 'dryer', 22, 15).ok).toBe(true);
     expect(placeNode(state, 'packer', 29, 18).ok).toBe(true);
     const dryer2 = state.nodes.find((n) => n.col === 22 && n.row === 15)!;
     const packer2 = state.nodes.find((n) => n.col === 29 && n.row === 18)!;
 
-    expect(placeEdge(state, dryerId, dryer2.id, 'trail').ok).toBe(true);
-    expect(placeEdge(state, dryer2.id, dryerId, 'trail').ok).toBe(true);
-    expect(placeEdge(state, packerId, packer2.id, 'trail').ok).toBe(true);
-    expect(placeEdge(state, packer2.id, packerId, 'trail').ok).toBe(true);
+    expect(placeEdge(state, dryerId, dryer2.id, 'trail').ok).toBe(false);
+    expect(placeEdge(state, dryer2.id, dryerId, 'trail').ok).toBe(false);
+    expect(placeEdge(state, packerId, packer2.id, 'trail').ok).toBe(false);
+    expect(placeEdge(state, packer2.id, packerId, 'trail').ok).toBe(false);
 
-    // Conectar además dryer2 -> packer2 -> Pueblo Capicúa para que participen en el flujo
+    // Conectar la rama válida en paralelo Pollito -> dryer2 -> packer2 -> Pueblo Capicúa
+    expect(placeEdge(state, POLLITO_NODE_ID, dryer2.id, 'trail').ok).toBe(true);
     expect(placeEdge(state, dryer2.id, packer2.id, 'trail').ok).toBe(true);
     expect(placeEdge(state, packer2.id, TOWN_NODE_ID, 'trail').ok).toBe(true);
 
-    // Debe terminar sin bucle infinito y no inflar calidad por encima del bono de una sola etapa (80%)
+    // Ambas ramas son etapas estrictas s -> SEC -> EMP -> t con calidad 80%
     expect(state.analysis.connected).toBe(true);
     expect(state.analysis.productQuality).toBe(80);
   });
@@ -1818,30 +1819,30 @@ describe('Fase 2: Zonas fijas, multi-conexión, desgaste y mejoras de rutas', ()
     expect(getNodeById(state, 'node_zone_swamp')?.discovered).toBe(false);
   });
 
-  it('agrega calidad correctamente con >1 fuente en un secadero y >1 secadero a distinta profundidad en un empaque', () => {
+  it('agrega calidad correctamente con >1 fuente en un secadero y >1 secadero convergiendo en un empaque', () => {
     const state = createInitialGameState();
     state.budget = 8000;
     discoverPollitoFarm(state); // bosque 30%
     const meadowSrc = getNodeById(state, 'node_zone_meadow')!;
     meadowSrc.discovered = true; // pradera 50%
 
-    // Rama A (profundidad 2 en secaderos): Pollito (30%) -> dry1 (55%) -> dry2 (55%) -> pck1
-    // Rama B (profundidad 1 en secaderos): Pradera (50%) -> dry3 (75%) -> pck1
-    // Con el bug antiguo (uHop < myHop), dry2 (hop 2) era descartado por pck1 (myHop = 2)
-    expect(placeNode(state, 'dryer', 14, 18).ok).toBe(true); // dry1 (pradera)
-    expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true); // dry2 (pradera)
-    expect(placeNode(state, 'dryer', 35, 22).ok).toBe(true); // dry3 (pradera)
+    // Rama A: Pollito (30%) -> dry1 (55%) -> pck1
+    // Rama B: Pradera (50%) -> dry2 (75%) -> pck1
+    expect(placeNode(state, 'dryer', 21, 14).ok).toBe(true); // dry1 (pradera)
+    expect(placeNode(state, 'dryer', 35, 22).ok).toBe(true); // dry2 (pradera)
     expect(placeNode(state, 'packer', 28, 17).ok).toBe(true); // pck1 (pradera +5)
 
-    const [dry1, dry2, dry3, pck1] = state.nodes.slice(-4);
+    const [dry1, dry2, pck1] = state.nodes.slice(-3);
+    // SEC -> SEC está prohibido
+    expect(placeEdge(state, dry1.id, dry2.id, 'trail').ok).toBe(false);
+
     expect(placeEdge(state, POLLITO_NODE_ID, dry1.id, 'trail').ok).toBe(true); // cap 10 + 2 + 1 = 13
-    expect(placeEdge(state, dry1.id, dry2.id, 'trail').ok).toBe(true); // cap 11
-    expect(placeEdge(state, dry2.id, pck1.id, 'trail').ok).toBe(true); // cap 11 (flow 11, q=55)
-    expect(placeEdge(state, meadowSrc.id, dry3.id, 'trail').ok).toBe(true); // cap 11
-    expect(placeEdge(state, dry3.id, pck1.id, 'trail').ok).toBe(true); // cap 11 (flow 11, q=75)
+    expect(placeEdge(state, dry1.id, pck1.id, 'trail').ok).toBe(true); // cap 11 (flow 11, q=55)
+    expect(placeEdge(state, meadowSrc.id, dry2.id, 'trail').ok).toBe(true); // cap 11
+    expect(placeEdge(state, dry2.id, pck1.id, 'trail').ok).toBe(true); // cap 11 (flow 11, q=75)
     expect(placeEdge(state, pck1.id, TOWN_NODE_ID, 'road').ok).toBe(true); // cap 25 + 2 + 1 = 28
 
-    // Flujo total 22: 11 de dry2 (55 + 20 = 75) y 11 de dry3 (75 + 20 = 95) -> promedio 85 + 5 pradera = 90
+    // Flujo total 22: 11 de dry1 (55 + 20 = 75) y 11 de dry2 (75 + 20 = 95) -> promedio 85 + 5 pradera = 90
     expect(state.analysis.connected).toBe(true);
     expect(state.analysis.maxFlow).toBe(22);
     expect(state.analysis.productQuality).toBe(90);

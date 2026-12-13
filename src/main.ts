@@ -27,6 +27,7 @@ import {
   discoverPollitoFarm,
   evaluateNetwork,
   getNodeAtCell,
+  getNodeById,
   placeEdge,
   placeNode,
   repairEdge,
@@ -40,7 +41,7 @@ import {
   interactInInterior,
   moveInteriorPlayer,
 } from './simulation/interiors';
-import { getCell, tileCenterPx } from './simulation/map';
+import { extendOrthogonalPath, getCell, tileCenterPx } from './simulation/map';
 import { hasSavedGame, loadGameState, saveGameState } from './simulation/persistence';
 import { createInitialGameState, type ToolMode } from './simulation/state';
 import {
@@ -91,8 +92,15 @@ let panInSelectMode = false;
 let panDownNodeId: string | null = null;
 let panDownEdgeId: EdgeId | null = null;
 let selectedEdgeId: EdgeId | null = null;
+let isPaintingTrail = false;
 let spaceHeld = false;
 const heldMoveKeys = new Set<string>();
+
+function cancelDraftEdge(): void {
+  isPaintingTrail = false;
+  state.selectedEdgeStartNodeId = null;
+  state.draftEdgePath = [];
+}
 
 function updateCanvasCursor(): void {
   if (state.viewMode !== 'network' || isUiOverlayOpen()) {
@@ -110,6 +118,7 @@ function updateCanvasCursor(): void {
 
 function clearHeldInputs(): void {
   isPanning = false;
+  isPaintingTrail = false;
   panInSelectMode = false;
   panDownNodeId = null;
   panDownEdgeId = null;
@@ -119,6 +128,14 @@ function clearHeldInputs(): void {
 }
 
 function syncUi(): void {
+  if (state.viewMode !== 'network') {
+    cancelDraftEdge();
+    selectedEdgeId = null;
+    hover.cell = null;
+    hover.nodeId = null;
+    hover.edgeId = null;
+    hover.worldPos = null;
+  }
   if (selectedEdgeId && !state.edges.some((e) => e.id === selectedEdgeId)) {
     selectedEdgeId = null;
   }
@@ -402,7 +419,7 @@ titleMenu = new TitleMenuController(hudRoot, titleAudio, {
 
 function setTool(tool: ToolMode): void {
   state.activeTool = tool;
-  state.selectedEdgeStartNodeId = null;
+  cancelDraftEdge();
   syncUi();
 }
 
@@ -460,6 +477,18 @@ canvas.addEventListener('mousedown', (e) => {
 
   updateHoverFromMouse(e.clientX, e.clientY);
 
+  // Clic derecho mientras se traza una ruta deshace el último paso (o cancela si solo está el origen)
+  if (e.button === 2 && !spaceHeld && state.activeTool === 'trail' && state.selectedEdgeStartNodeId) {
+    isPaintingTrail = false;
+    if (state.draftEdgePath.length > 1) {
+      state.draftEdgePath.pop();
+    } else {
+      cancelDraftEdge();
+    }
+    syncUi();
+    return;
+  }
+
   // Pan con botón derecho, rueda presionada, Espacio o modo Mover/Seleccionar
   if (e.button === 1 || e.button === 2 || spaceHeld || state.activeTool === 'select') {
     isPanning = true;
@@ -488,23 +517,67 @@ canvas.addEventListener('mousedown', (e) => {
   }
 
   if (tool === 'trail') {
-    if (!hover.nodeId) {
-      state.selectedEdgeStartNodeId = null;
+    if (!state.selectedEdgeStartNodeId) {
+      if (!hover.nodeId) {
+        return;
+      }
+      const startNode = getNodeById(state, hover.nodeId);
+      if (!startNode) return;
+      if (startNode.kind === 'market') {
+        state.statusMessage = 'El Mercado (t) es sumidero: no puede tener salidas.';
+        syncUi();
+        return;
+      }
+      state.selectedEdgeStartNodeId = startNode.id;
+      state.draftEdgePath = [{ col: startNode.col, row: startNode.row }];
+      state.statusMessage = '';
+      isPaintingTrail = true;
       syncUi();
       return;
     }
 
-    if (!state.selectedEdgeStartNodeId) {
-      state.selectedEdgeStartNodeId = hover.nodeId;
+    // Ya hay un nodo origen seleccionado
+    if (hover.nodeId === state.selectedEdgeStartNodeId && state.draftEdgePath.length <= 1) {
+      cancelDraftEdge();
       syncUi();
-    } else if (state.selectedEdgeStartNodeId === hover.nodeId) {
-      state.selectedEdgeStartNodeId = null;
-      syncUi();
-    } else {
+      return;
+    }
+
+    if (hover.nodeId && hover.nodeId !== state.selectedEdgeStartNodeId) {
       const fromId = state.selectedEdgeStartNodeId;
-      const res = placeEdge(state, fromId, hover.nodeId, 'trail');
-      state.selectedEdgeStartNodeId = res.ok ? null : fromId;
-      if (res.ok) saveGameState(state);
+      const targetNode = getNodeById(state, hover.nodeId);
+      if (!targetNode) return;
+      const basePath =
+        state.draftEdgePath.length > 0
+          ? state.draftEdgePath
+          : [{ col: getNodeById(state, fromId)!.col, row: getNodeById(state, fromId)!.row }];
+      const fullPath = extendOrthogonalPath(state.map, basePath, {
+        col: targetNode.col,
+        row: targetNode.row,
+      });
+      const res = placeEdge(state, fromId, targetNode.id, 'trail', fullPath);
+      if (res.ok) {
+        cancelDraftEdge();
+        saveGameState(state);
+      }
+      syncUi();
+      return;
+    }
+
+    if (hover.cell) {
+      const fromNode = getNodeById(state, state.selectedEdgeStartNodeId);
+      if (!fromNode) {
+        cancelDraftEdge();
+        syncUi();
+        return;
+      }
+      const basePath =
+        state.draftEdgePath.length > 0
+          ? state.draftEdgePath
+          : [{ col: fromNode.col, row: fromNode.row }];
+      state.draftEdgePath = extendOrthogonalPath(state.map, basePath, hover.cell);
+      state.statusMessage = '';
+      isPaintingTrail = true;
       syncUi();
     }
     return;
@@ -550,9 +623,46 @@ window.addEventListener('mousemove', (e) => {
     return;
   }
   updateHoverFromMouse(e.clientX, e.clientY);
+
+  if (isPaintingTrail && state.activeTool === 'trail' && state.selectedEdgeStartNodeId && hover.cell) {
+    const prevTip = state.draftEdgePath[state.draftEdgePath.length - 1];
+    if (!prevTip || prevTip.col !== hover.cell.col || prevTip.row !== hover.cell.row) {
+      state.draftEdgePath = extendOrthogonalPath(state.map, state.draftEdgePath, hover.cell);
+      hud.update(state, selectedEdgeId, modals.isLogisticsTreeOpen());
+      hud.updateTileTooltip(state, hover);
+    }
+  }
 });
 
 window.addEventListener('mouseup', (e) => {
+  if (isPaintingTrail && e.button === 0) {
+    isPaintingTrail = false;
+    if (
+      state.viewMode === 'network' &&
+      !isUiOverlayOpen() &&
+      state.activeTool === 'trail' &&
+      state.selectedEdgeStartNodeId
+    ) {
+      updateHoverFromMouse(e.clientX, e.clientY);
+      if (hover.nodeId && hover.nodeId !== state.selectedEdgeStartNodeId && state.draftEdgePath.length >= 2) {
+        const fromId = state.selectedEdgeStartNodeId;
+        const targetNode = getNodeById(state, hover.nodeId);
+        if (targetNode) {
+          const fullPath = extendOrthogonalPath(state.map, state.draftEdgePath, {
+            col: targetNode.col,
+            row: targetNode.row,
+          });
+          const res = placeEdge(state, fromId, targetNode.id, 'trail', fullPath);
+          if (res.ok) {
+            cancelDraftEdge();
+            saveGameState(state);
+          }
+          syncUi();
+        }
+      }
+    }
+  }
+
   if (isPanning) {
     const movedPx = Math.hypot(e.clientX - panStartX, e.clientY - panStartY);
     const shouldSelect = panInSelectMode && movedPx < 5;
@@ -713,7 +823,7 @@ window.addEventListener('keydown', (e) => {
       state.viewMode === 'network' &&
       (state.selectedEdgeStartNodeId || state.selectedNodeId || selectedEdgeId || state.altLocked)
     ) {
-      state.selectedEdgeStartNodeId = null;
+      cancelDraftEdge();
       state.selectedNodeId = null;
       selectedEdgeId = null;
       state.altLocked = false;
@@ -841,6 +951,17 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.key === 'Backspace' && state.selectedEdgeStartNodeId) {
+    e.preventDefault();
+    if (state.draftEdgePath.length > 1) {
+      state.draftEdgePath.pop();
+    } else {
+      cancelDraftEdge();
+    }
+    syncUi();
+    return;
+  }
+
   switch (e.key) {
     case '1':
       setTool('dryer');
@@ -909,107 +1030,108 @@ function getMovementVector(): { dx: number; dy: number } {
 }
 
 function frame(now: number): void {
-  const dt = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
-  lastTime = now;
+  try {
+    const dt = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
+    lastTime = now;
 
-  if (!state.paused) {
-    elapsedSec += dt;
-  }
-
-  if (!isUiOverlayOpen()) {
-    if (state.viewMode === 'town') {
-      const { dx, dy } = getMovementVector();
-      const townMove = moveTownPlayer(state, dx, dy, dt);
-      if (townMove.exitedToMap) {
-        lastNearbyKey = '';
-        switchView('network');
-        fitCamera();
-        saveGameState(state);
-      } else {
-        let policeUpdatedHud = false;
-        if (!state.paused) {
-          const prevSuspicion = state.town.suspicion;
-          updateTownPolice(state, dt);
-          policeUpdatedHud = state.town.suspicion !== prevSuspicion;
-        }
-        const nearbyId = getNearbyTownInteraction(state)?.id ?? '';
-        const key = `town:${nearbyId}`;
-        if (key !== lastNearbyKey || policeUpdatedHud) {
-          lastNearbyKey = key;
-          hud.update(state);
-        }
-      }
-    } else if (state.viewMode === 'interior') {
-      const { dx, dy } = getMovementVector();
-      const moveRes = moveInteriorPlayer(state, dx, dy, dt);
-      if (moveRes.exited) {
-        lastNearbyKey = '';
-        saveGameState(state);
-        syncUi();
-      } else {
-        const stationId = getNearbyInteriorStation(state)?.id ?? '';
-        const key = `interior:${stationId}`;
-        if (key !== lastNearbyKey) {
-          lastNearbyKey = key;
-          hud.update(state);
-        }
-      }
-    } else if (lastNearbyKey !== 'network') {
-      lastNearbyKey = 'network';
+    if (!state.paused) {
+      elapsedSec += dt;
     }
 
-    const movingNow =
-      (state.viewMode === 'town' && state.town.isMoving) ||
-      (state.viewMode === 'interior' && Boolean(state.interior?.isMoving));
-    if (movingNow) {
-      moveSaveAccum += dt;
-      if (moveSaveAccum >= 1.5) {
+    if (!isUiOverlayOpen()) {
+      if (state.viewMode === 'town') {
+        const { dx, dy } = getMovementVector();
+        const townMove = moveTownPlayer(state, dx, dy, dt);
+        if (townMove.exitedToMap) {
+          lastNearbyKey = '';
+          switchView('network');
+          fitCamera();
+          saveGameState(state);
+        } else {
+          let policeUpdatedHud = false;
+          if (!state.paused) {
+            const prevSuspicion = state.town.suspicion;
+            updateTownPolice(state, dt);
+            policeUpdatedHud = state.town.suspicion !== prevSuspicion;
+          }
+          const nearbyId = getNearbyTownInteraction(state)?.id ?? '';
+          const key = `town:${nearbyId}`;
+          if (key !== lastNearbyKey || policeUpdatedHud) {
+            lastNearbyKey = key;
+            hud.update(state);
+          }
+        }
+      } else if (state.viewMode === 'interior') {
+        const { dx, dy } = getMovementVector();
+        const moveRes = moveInteriorPlayer(state, dx, dy, dt);
+        if (moveRes.exited) {
+          lastNearbyKey = '';
+          saveGameState(state);
+          syncUi();
+        } else {
+          const stationId = getNearbyInteriorStation(state)?.id ?? '';
+          const key = `interior:${stationId}`;
+          if (key !== lastNearbyKey) {
+            lastNearbyKey = key;
+            hud.update(state);
+          }
+        }
+      } else if (lastNearbyKey !== 'network') {
+        lastNearbyKey = 'network';
+      }
+
+      const movingNow =
+        (state.viewMode === 'town' && state.town.isMoving) ||
+        (state.viewMode === 'interior' && Boolean(state.interior?.isMoving));
+      if (movingNow) {
+        moveSaveAccum += dt;
+        if (moveSaveAccum >= 1.5) {
+          moveSaveAccum = 0;
+          saveGameState(state);
+        }
+      } else if (wasMovingPrevFrame) {
         moveSaveAccum = 0;
         saveGameState(state);
       }
-    } else if (wasMovingPrevFrame) {
-      moveSaveAccum = 0;
+      wasMovingPrevFrame = movingNow;
+    }
+
+    if (state.titleMenuOpen) {
+      if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
+      renderTitleScene(ctx, canvas, elapsedSec);
+      return;
+    }
+
+    const cycleFinished = advanceSimulation(state, dt);
+    if (cycleFinished) {
       saveGameState(state);
+      syncUi();
     }
-    wasMovingPrevFrame = movingNow;
-  }
 
-  if (state.titleMenuOpen) {
-    if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+    if (state.viewMode === 'town') {
+      townRenderer.render(ctx, canvas, state, sprites, elapsedSec);
+    } else if (state.viewMode === 'interior') {
+      interiorRenderer.render(ctx, canvas, state, sprites, elapsedSec);
+    } else {
+      networkRenderer.render(ctx, canvas, camera, state, hover, elapsedSec, sprites, selectedEdgeId);
     }
-    renderTitleScene(ctx, canvas, elapsedSec);
+
+    // Velo nocturno (dentro de los interiores la luz está prendida: la mitad).
+    const hour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
+    const darkness = getNightDarkness(hour) * (state.viewMode === 'interior' ? 0.5 : 1);
+    if (darkness > 0) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = `rgba(8, 12, 40, ${darkness})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    }
+  } finally {
     requestAnimationFrame(frame);
-    return;
   }
-
-  const cycleFinished = advanceSimulation(state, dt);
-  if (cycleFinished) {
-    saveGameState(state);
-    syncUi();
-  }
-
-  if (state.viewMode === 'town') {
-    townRenderer.render(ctx, canvas, state, sprites, elapsedSec);
-  } else if (state.viewMode === 'interior') {
-    interiorRenderer.render(ctx, canvas, state, sprites, elapsedSec);
-  } else {
-    networkRenderer.render(ctx, canvas, camera, state, hover, elapsedSec, sprites, selectedEdgeId);
-  }
-
-  // Velo nocturno (dentro de los interiores la luz está prendida: la mitad).
-  const hour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
-  const darkness = getNightDarkness(hour) * (state.viewMode === 'interior' ? 0.5 : 1);
-  if (darkness > 0) {
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = `rgba(8, 12, 40, ${darkness})`;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.restore();
-  }
-
-  requestAnimationFrame(frame);
 }
 
 requestAnimationFrame(frame);

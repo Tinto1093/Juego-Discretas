@@ -19,6 +19,11 @@ export interface BiomeBonus {
   label: string | null;
 }
 
+export interface TileCoord {
+  col: number;
+  row: number;
+}
+
 export interface TileCell {
   col: number;
   row: number;
@@ -38,6 +43,7 @@ export interface EdgeMetrics {
   crossedBiomes: TerrainType[];
   biomeCrossings: number;
   toll: number;
+  path: TileCoord[];
 }
 
 function round1(value: number): number {
@@ -230,26 +236,372 @@ export function getBiomeWearPerCycle(crossedBiomes: TerrainType[], kind: EdgeKin
   return round1(rawWear);
 }
 
+export function getTileStepWeight(terrain: TerrainType, kind: EdgeKind = 'trail'): number {
+  if (kind === 'road' || kind === 'drone') {
+    return TERRAIN_WEIGHTS.road;
+  }
+  return TERRAIN_WEIGHTS[terrain];
+}
+
+export function validateTilePath(
+  map: WorldMap,
+  from: TileCoord,
+  to: TileCoord,
+  path: ReadonlyArray<TileCoord>,
+): { ok: boolean; reason?: string } {
+  if (path.length < 2) {
+    return { ok: false, reason: 'La ruta debe recorrer al menos la casilla origen y la destino.' };
+  }
+  const first = path[0];
+  const last = path[path.length - 1];
+  if (first.col !== from.col || first.row !== from.row) {
+    return { ok: false, reason: 'La ruta debe comenzar en la casilla del nodo origen.' };
+  }
+  if (last.col !== to.col || last.row !== to.row) {
+    return { ok: false, reason: 'La ruta debe terminar en la casilla del nodo destino.' };
+  }
+
+  const visited = new Set<number>();
+  for (let i = 0; i < path.length; i++) {
+    const step = path[i];
+    if (
+      !Number.isInteger(step.col) ||
+      !Number.isInteger(step.row) ||
+      step.col < 0 ||
+      step.col >= map.cols ||
+      step.row < 0 ||
+      step.row >= map.rows
+    ) {
+      return { ok: false, reason: 'La ruta contiene casillas fuera de los límites del mapa.' };
+    }
+    const key = step.row * map.cols + step.col;
+    if (visited.has(key)) {
+      return { ok: false, reason: 'La ruta no puede pasar dos veces por la misma casilla.' };
+    }
+    visited.add(key);
+
+    if (i > 0) {
+      const prev = path[i - 1];
+      const manhattan = Math.abs(step.col - prev.col) + Math.abs(step.row - prev.row);
+      if (manhattan !== 1) {
+        return {
+          ok: false,
+          reason: 'La ruta debe avanzar en pasos discretos ortogonales (sin diagonales ni saltos).',
+        };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
+const ORTHO_DIRS: ReadonlyArray< readonly [number, number] > = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/**
+ * Calcula un camino discreto ortogonal de peso mínimo en la cuadrícula de casillas.
+ * Canonicaliza el orden de los extremos para garantizar simetría exacta (a -> b vs b -> a).
+ */
+export function findShortestTilePath(
+  map: WorldMap,
+  from: TileCoord,
+  to: TileCoord,
+  kind: EdgeKind = 'trail',
+): TileCoord[] {
+  const clampCol = (c: number): number => Math.min(map.cols - 1, Math.max(0, Math.floor(c)));
+  const clampRow = (r: number): number => Math.min(map.rows - 1, Math.max(0, Math.floor(r)));
+  const startCoord: TileCoord = { col: clampCol(from.col), row: clampRow(from.row) };
+  const endCoord: TileCoord = { col: clampCol(to.col), row: clampRow(to.row) };
+
+  if (startCoord.col === endCoord.col && startCoord.row === endCoord.row) {
+    return [startCoord];
+  }
+
+  const swap =
+    startCoord.col > endCoord.col ||
+    (startCoord.col === endCoord.col && startCoord.row > endCoord.row);
+  const p0 = swap ? endCoord : startCoord;
+  const p1 = swap ? startCoord : endCoord;
+
+  const cols = map.cols;
+  const rows = map.rows;
+  const total = cols * rows;
+  const startIdx = p0.row * cols + p0.col;
+  const goalIdx = p1.row * cols + p1.col;
+
+  const gScore = new Float64Array(total);
+  gScore.fill(Infinity);
+  const parent = new Int32Array(total);
+  parent.fill(-1);
+  const closed = new Uint8Array(total);
+
+  const p0Cell = map.cells[p0.row][p0.col];
+  gScore[startIdx] = getTileStepWeight(p0Cell.terrain, kind);
+
+  // Min-heap compacto de índices con prioridad f = g + 0.5 * distManhattan
+  const heapIdx: number[] = [startIdx];
+  const heapF: number[] = [
+    gScore[startIdx] + 0.5 * (Math.abs(p1.col - p0.col) + Math.abs(p1.row - p0.row)),
+  ];
+
+  const pushHeap = (idx: number, f: number): void => {
+    heapIdx.push(idx);
+    heapF.push(f);
+    let i = heapIdx.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heapF[p] < heapF[i] || (heapF[p] === heapF[i] && heapIdx[p] <= heapIdx[i])) break;
+      [heapIdx[p], heapIdx[i]] = [heapIdx[i], heapIdx[p]];
+      [heapF[p], heapF[i]] = [heapF[i], heapF[p]];
+      i = p;
+    }
+  };
+
+  const popHeap = (): number => {
+    const top = heapIdx[0];
+    const lastIdx = heapIdx.pop()!;
+    const lastF = heapF.pop()!;
+    if (heapIdx.length > 0) {
+      heapIdx[0] = lastIdx;
+      heapF[0] = lastF;
+      let i = 0;
+      const len = heapIdx.length;
+      while (true) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let s = i;
+        if (
+          l < len &&
+          (heapF[l] < heapF[s] || (heapF[l] === heapF[s] && heapIdx[l] < heapIdx[s]))
+        ) {
+          s = l;
+        }
+        if (
+          r < len &&
+          (heapF[r] < heapF[s] || (heapF[r] === heapF[s] && heapIdx[r] < heapIdx[s]))
+        ) {
+          s = r;
+        }
+        if (s === i) break;
+        [heapIdx[i], heapIdx[s]] = [heapIdx[s], heapIdx[i]];
+        [heapF[i], heapF[s]] = [heapF[s], heapF[i]];
+        i = s;
+      }
+    }
+    return top;
+  };
+
+  while (heapIdx.length > 0) {
+    const curr = popHeap();
+    if (closed[curr]) continue;
+    closed[curr] = 1;
+    if (curr === goalIdx) break;
+
+    const cCol = curr % cols;
+    const cRow = (curr - cCol) / cols;
+    const baseG = gScore[curr];
+
+    for (const [dc, dr] of ORTHO_DIRS) {
+      const nCol = cCol + dc;
+      const nRow = cRow + dr;
+      if (nCol < 0 || nCol >= cols || nRow < 0 || nRow >= rows) continue;
+      const nIdx = nRow * cols + nCol;
+      if (closed[nIdx]) continue;
+
+      const stepW = getTileStepWeight(map.cells[nRow][nCol].terrain, kind);
+      const candG = baseG + stepW;
+      if (candG < gScore[nIdx] - 1e-12) {
+        gScore[nIdx] = candG;
+        parent[nIdx] = curr;
+        const h = 0.5 * (Math.abs(p1.col - nCol) + Math.abs(p1.row - nRow));
+        pushHeap(nIdx, candG + h);
+      }
+    }
+  }
+
+  const built: TileCoord[] = [];
+  let cursor = goalIdx;
+  while (cursor !== -1) {
+    const col = cursor % cols;
+    const row = (cursor - col) / cols;
+    built.push({ col, row });
+    if (cursor === startIdx) break;
+    cursor = parent[cursor];
+  }
+  built.reverse();
+
+  if (swap) {
+    built.reverse();
+  }
+  return built;
+}
+
+function buildLSegment(tip: TileCoord, target: TileCoord, horizontalFirst: boolean): TileCoord[] {
+  const seg: TileCoord[] = [];
+  let c = tip.col;
+  let r = tip.row;
+  const stepC = target.col >= c ? 1 : -1;
+  const stepR = target.row >= r ? 1 : -1;
+
+  if (horizontalFirst) {
+    while (c !== target.col) {
+      c += stepC;
+      seg.push({ col: c, row: r });
+    }
+    while (r !== target.row) {
+      r += stepR;
+      seg.push({ col: c, row: r });
+    }
+  } else {
+    while (r !== target.row) {
+      r += stepR;
+      seg.push({ col: c, row: r });
+    }
+    while (c !== target.col) {
+      c += stepC;
+      seg.push({ col: c, row: r });
+    }
+  }
+  return seg;
+}
+
+/**
+ * Extiende (o rebobina si `target` ya fue visitado) un trazo discreto ortogonal sin auto-cruces.
+ */
+export function extendOrthogonalPath(
+  map: WorldMap,
+  currentPath: ReadonlyArray<TileCoord>,
+  target: TileCoord,
+): TileCoord[] {
+  if (
+    target.col < 0 ||
+    target.col >= map.cols ||
+    target.row < 0 ||
+    target.row >= map.rows
+  ) {
+    return currentPath.map((p) => ({ col: p.col, row: p.row }));
+  }
+  if (currentPath.length === 0) {
+    return [{ col: target.col, row: target.row }];
+  }
+
+  const existingIdx = currentPath.findIndex(
+    (p) => p.col === target.col && p.row === target.row,
+  );
+  if (existingIdx !== -1) {
+    return currentPath.slice(0, existingIdx + 1).map((p) => ({ col: p.col, row: p.row }));
+  }
+
+  const base = currentPath.map((p) => ({ col: p.col, row: p.row }));
+  const tip = base[base.length - 1];
+  if (Math.abs(target.col - tip.col) + Math.abs(target.row - tip.row) === 1) {
+    base.push({ col: target.col, row: target.row });
+    return base;
+  }
+
+  const cols = map.cols;
+  const occupied = new Set<number>(base.map((p) => p.row * cols + p.col));
+  const isClean = (seg: TileCoord[]): boolean =>
+    seg.every((p) => !occupied.has(p.row * cols + p.col));
+
+  const prev = base.length >= 2 ? base[base.length - 2] : null;
+  const preferHorizontal = prev
+    ? prev.row === tip.row
+    : Math.abs(target.col - tip.col) >= Math.abs(target.row - tip.row);
+
+  const l1 = buildLSegment(tip, target, preferHorizontal);
+  if (isClean(l1)) {
+    return [...base, ...l1];
+  }
+  const l2 = buildLSegment(tip, target, !preferHorizontal);
+  if (isClean(l2)) {
+    return [...base, ...l2];
+  }
+
+  // Fallback BFS evitando las casillas ya trazadas
+  const total = cols * map.rows;
+  const startIdx = tip.row * cols + tip.col;
+  const goalIdx = target.row * cols + target.col;
+  const parent = new Int32Array(total);
+  parent.fill(-1);
+  const seen = new Uint8Array(total);
+  for (const key of occupied) {
+    if (key !== startIdx) seen[key] = 1;
+  }
+  seen[startIdx] = 1;
+
+  const queue: number[] = [startIdx];
+  let head = 0;
+  let found = false;
+  while (head < queue.length && !found) {
+    const curr = queue[head++];
+    const cc = curr % cols;
+    const cr = (curr - cc) / cols;
+    for (const [dc, dr] of ORTHO_DIRS) {
+      const nc = cc + dc;
+      const nr = cr + dr;
+      if (nc < 0 || nc >= cols || nr < 0 || nr >= map.rows) continue;
+      const nIdx = nr * cols + nc;
+      if (seen[nIdx]) continue;
+      seen[nIdx] = 1;
+      parent[nIdx] = curr;
+      if (nIdx === goalIdx) {
+        found = true;
+        break;
+      }
+      queue.push(nIdx);
+    }
+  }
+
+  if (!found) {
+    return base;
+  }
+
+  const tail: TileCoord[] = [];
+  let cur = goalIdx;
+  while (cur !== startIdx && cur !== -1) {
+    const col = cur % cols;
+    const row = (cur - col) / cols;
+    tail.push({ col, row });
+    cur = parent[cur];
+  }
+  tail.reverse();
+  return [...base, ...tail];
+}
+
 export function computeEdgeMetrics(
   map: WorldMap,
-  from: { col: number; row: number },
-  to: { col: number; row: number },
+  from: TileCoord,
+  to: TileCoord,
   kind: EdgeKind = 'trail',
   originTerrain?: TerrainType,
+  customPath?: ReadonlyArray<TileCoord>,
 ): EdgeMetrics {
-  const dx = to.col - from.col;
-  const dy = to.row - from.row;
-  const dist = Math.hypot(dx, dy);
+  const resolvedPath: TileCoord[] =
+    customPath && customPath.length > 0
+      ? customPath.map((p) => ({ col: p.col, row: p.row }))
+      : findShortestTilePath(map, from, to, kind);
 
-  if (dist <= 1e-6) {
-    const cell = getCell(map, from.col, from.row);
+  if (resolvedPath.length <= 1) {
+    const only = resolvedPath[0] ?? { col: from.col, row: from.row };
+    const cell = getCell(map, only.col, only.row);
     const kindFee = kind === 'road' ? TOLL_ROAD_FEE : kind === 'bridge' ? TOLL_BRIDGE_FEE : 0;
+    const baseTileW = cell ? getTileStepWeight(cell.terrain, kind) : 0.5;
+    const weightFactor = originTerrain
+      ? getMushroomSpecForTerrain(originTerrain).transportWeightFactor
+      : 1.0;
+    const weight = round1(Math.max(0.5, baseTileW * weightFactor));
     return {
-      weight: 0.5,
-      buildCost: EDGE_SPECS[kind].minCost,
+      weight,
+      buildCost: Math.max(EDGE_SPECS[kind].minCost, Math.round(weight * EDGE_SPECS[kind].costPerWeight)),
       crossedBiomes: cell ? [cell.terrain] : [],
       biomeCrossings: 0,
       toll: kind === 'drone' ? 0 : kindFee,
+      path: [only],
     };
   }
 
@@ -257,32 +609,16 @@ export function computeEdgeMetrics(
   let totalWeight = 0;
   let prevTerrain: TerrainType | null = null;
   let biomeCrossings = 0;
-  const swap = from.col > to.col || (from.col === to.col && from.row > to.row);
-  const p0 = swap ? to : from;
-  const p1 = swap ? from : to;
-  const sdx = p1.col - p0.col;
-  const sdy = p1.row - p0.row;
 
-  const steps = Math.max(8, Math.ceil(dist * 4));
-  const stepDist = dist / steps;
-  for (let i = 0; i < steps; i++) {
-    const t = (i + 0.5) / steps;
-    const sampleCol = Math.min(map.cols - 1, Math.max(0, Math.floor(p0.col + sdx * t + 0.5)));
-    const sampleRow = Math.min(map.rows - 1, Math.max(0, Math.floor(p0.row + sdy * t + 0.5)));
-    const cell = map.cells[sampleRow][sampleCol];
+  for (const step of resolvedPath) {
+    const cell = getCell(map, step.col, step.row);
+    if (!cell) continue;
     if (prevTerrain !== null && prevTerrain !== cell.terrain) {
       biomeCrossings += 1;
     }
     prevTerrain = cell.terrain;
     biomeSet.add(cell.terrain);
-    if (kind !== 'drone') {
-      const baseWeight = kind === 'road' ? TERRAIN_WEIGHTS.road : TERRAIN_WEIGHTS[cell.terrain];
-      totalWeight += stepDist * baseWeight;
-    }
-  }
-
-  if (kind === 'drone') {
-    totalWeight = dist * 0.5;
+    totalWeight += getTileStepWeight(cell.terrain, kind);
   }
 
   const weightFactor = originTerrain
@@ -297,5 +633,12 @@ export function computeEdgeMetrics(
       : biomeCrossings * TOLL_PER_BIOME_CROSSING +
         (kind === 'road' ? TOLL_ROAD_FEE : kind === 'bridge' ? TOLL_BRIDGE_FEE : 0);
 
-  return { weight, buildCost, crossedBiomes: Array.from(biomeSet), biomeCrossings, toll };
+  return {
+    weight,
+    buildCost,
+    crossedBiomes: Array.from(biomeSet),
+    biomeCrossings,
+    toll,
+    path: resolvedPath,
+  };
 }

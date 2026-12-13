@@ -5,15 +5,26 @@ import {
   canPlaceNode,
   getEffectiveEdgeCapacity,
   getNodeById,
+  isValidStageLink,
 } from '../simulation/engine';
-import { computeEdgeMetrics, getBiomeBonusForNode, getCell, getMushroomSpecForTerrain, tileCenterPx } from '../simulation/map';
+import {
+  computeEdgeMetrics,
+  extendOrthogonalPath,
+  getBiomeBonusForNode,
+  getCell,
+  getMushroomSpecForTerrain,
+  getTileStepWeight,
+  tileCenterPx,
+  type TileCoord,
+} from '../simulation/map';
 import { isAltVisionActive, type GameState, type SimNode } from '../simulation/state';
 import { renderAltOverlay } from './altOverlay';
 import type { Camera2D, Point2D } from './camera';
 import {
   buildEdgeCurves,
-  distanceToQuadBezier,
-  evalQuadBezier,
+  distanceToEdgeCurve,
+  evalEdgeCurve,
+  traceEdgeCurve,
   type EdgeCurve,
 } from './geometry';
 import type { AnySpriteId, SpriteId, SpriteRegistry } from './spriteRegistry';
@@ -41,7 +52,7 @@ export class GameRenderer {
     let bestId: EdgeId | null = null;
     let bestDist = thresholdPx;
     for (const [edgeId, curve] of this.curves) {
-      const d = distanceToQuadBezier(worldX, worldY, curve.p0, curve.cp, curve.p1);
+      const d = distanceToEdgeCurve(worldX, worldY, curve);
       if (d < bestDist) {
         bestDist = d;
         bestId = edgeId;
@@ -268,13 +279,34 @@ export class GameRenderer {
       }
 
       const traceCurve = (): void => {
-        ctx.beginPath();
-        ctx.moveTo(curve.p0.x, curve.p0.y);
-        ctx.quadraticCurveTo(curve.cp.x, curve.cp.y, curve.p1.x, curve.p1.y);
+        traceEdgeCurve(ctx, curve);
       };
 
       ctx.save();
       ctx.lineCap = edge.kind === 'drone' ? 'butt' : 'round';
+      ctx.lineJoin = 'round';
+
+      // Resaltado discreto de las casillas que recorre la ruta al seleccionarla o pasar el cursor
+      if ((isSelected || isHovered) && edge.path && edge.path.length > 0) {
+        const ts = state.map.tileSize;
+        ctx.save();
+        ctx.fillStyle = isHoveredForDelete
+          ? 'rgba(220, 38, 38, 0.16)'
+          : isSelected
+            ? 'rgba(16, 185, 129, 0.18)'
+            : 'rgba(15, 118, 110, 0.12)';
+        ctx.strokeStyle = isHoveredForDelete
+          ? 'rgba(220, 38, 38, 0.48)'
+          : isSelected
+            ? 'rgba(16, 185, 129, 0.55)'
+            : 'rgba(15, 118, 110, 0.35)';
+        ctx.lineWidth = 1.25;
+        for (const step of edge.path) {
+          ctx.fillRect(step.col * ts + 2, step.row * ts + 2, ts - 4, ts - 4);
+          ctx.strokeRect(step.col * ts + 2, step.row * ts + 2, ts - 4, ts - 4);
+        }
+        ctx.restore();
+      }
 
       // Halo de selección o hover en modo seleccionar
       if (isSelected || isHoveredForSelect) {
@@ -350,7 +382,7 @@ export class GameRenderer {
         const speed = (0.34 * state.speedMultiplier) / Math.max(0.7, Math.sqrt(edge.weight));
         for (let i = 0; i < count; i++) {
           const t = (elapsedSec * speed + i / count) % 1;
-          const pos = evalQuadBezier(curve.p0, curve.cp, curve.p1, t);
+          const pos = evalEdgeCurve(curve, t);
           ctx.fillStyle = '#FFFFFF';
           ctx.strokeStyle = strokeColor;
           ctx.lineWidth = 2;
@@ -451,54 +483,121 @@ export class GameRenderer {
     if (tool === 'trail' && state.selectedEdgeStartNodeId) {
       const fromNode = getNodeById(state, state.selectedEdgeStartNodeId);
       if (!fromNode) return;
-      const p0 = tileCenterPx(fromNode.col, fromNode.row, state.map.tileSize);
+      const ts = state.map.tileSize;
+      const basePath: TileCoord[] =
+        state.draftEdgePath.length > 0
+          ? state.draftEdgePath
+          : [{ col: fromNode.col, row: fromNode.row }];
+
       const targetNode = hover.nodeId ? getNodeById(state, hover.nodeId) : undefined;
-      const p1 = targetNode
-        ? tileCenterPx(targetNode.col, targetNode.row, state.map.tileSize)
-        : hover.worldPos;
-      if (!p1) return;
+      const targetCell: TileCoord | null =
+        targetNode && targetNode.id !== fromNode.id
+          ? { col: targetNode.col, row: targetNode.row }
+          : hover.cell;
+
+      const previewPath: TileCoord[] = targetCell
+        ? extendOrthogonalPath(state.map, basePath, targetCell)
+        : basePath;
+
+      const originTerrain =
+        fromNode.kind === 'source'
+          ? getCell(state.map, fromNode.col, fromNode.row)?.terrain
+          : undefined;
 
       let valid = true;
-      let pillText = 'Elige destino';
+      let pillText = 'Traza casillas hacia el destino';
 
-      if (targetNode) {
-        const check = canPlaceEdge(state, fromNode.id, targetNode.id, 'trail');
-        valid = check.ok;
-        if (check.ok) {
-          pillText = `$${check.cost}`;
+      if (targetNode && targetNode.id !== fromNode.id) {
+        const stageOk = isValidStageLink(fromNode.kind, targetNode.kind);
+        if (!stageOk.ok) {
+          valid = false;
+          pillText = stageOk.reason ?? 'Etapa inválida';
         } else {
-          pillText = check.reason ?? 'Inválido';
+          const check = canPlaceEdge(state, fromNode.id, targetNode.id, 'trail', previewPath);
+          valid = check.ok;
+          pillText = check.ok
+            ? `${previewPath.length} casillas · w=${check.weight} · $${check.cost}`
+            : (check.reason ?? 'Inválido');
         }
-      } else if (hover.cell) {
-        const originTerrain =
-          fromNode.kind === 'source'
-            ? getCell(state.map, fromNode.col, fromNode.row)?.terrain
-            : undefined;
+      } else if (previewPath.length >= 2) {
+        const tip = previewPath[previewPath.length - 1];
         const m = computeEdgeMetrics(
           state.map,
           { col: fromNode.col, row: fromNode.row },
-          hover.cell,
+          tip,
           'trail',
           originTerrain,
+          previewPath,
         );
-        pillText = `~$${m.buildCost}`;
+        valid = state.budget >= m.buildCost;
+        pillText = `${previewPath.length} casillas · w=${m.weight} (~$${m.buildCost})`;
       }
 
-      ctx.save();
-      ctx.strokeStyle = valid ? '#2D7D5B' : '#DC2626';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      const anchoredKeys = new Set(
+        basePath.map((c) => c.row * state.map.cols + c.col),
+      );
 
-      // Pill informativa cerca del cursor
+      ctx.save();
+
+      // 1. Casillas discretas del camino resaltadas una por una con su peso individual
+      for (let i = 0; i < previewPath.length; i++) {
+        const step = previewPath[i];
+        const x = step.col * ts;
+        const y = step.row * ts;
+        const isAnchored = anchoredKeys.has(step.row * state.map.cols + step.col);
+
+        ctx.fillStyle = valid
+          ? isAnchored
+            ? 'rgba(45, 125, 91, 0.28)'
+            : 'rgba(45, 125, 91, 0.16)'
+          : 'rgba(220, 38, 38, 0.22)';
+        ctx.strokeStyle = valid
+          ? isAnchored
+            ? '#2D7D5B'
+            : 'rgba(45, 125, 91, 0.72)'
+          : '#DC2626';
+        ctx.lineWidth = isAnchored ? 2 : 1.25;
+        ctx.fillRect(x + 2, y + 2, ts - 4, ts - 4);
+        ctx.strokeRect(x + 2, y + 2, ts - 4, ts - 4);
+
+        const cell = getCell(state.map, step.col, step.row);
+        if (cell && this.cameraZoom >= 0.45) {
+          const tileW = getTileStepWeight(cell.terrain, 'trail');
+          ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = valid ? '#064E3B' : '#991B1B';
+          ctx.fillText(`+${tileW}`, x + ts - 5, y + 4);
+        }
+      }
+
+      // 2. Polilínea ortogonal por los centros de las casillas trazadas
+      if (previewPath.length >= 2) {
+        ctx.strokeStyle = valid ? '#2D7D5B' : '#DC2626';
+        ctx.lineWidth = 4;
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        const startPx = tileCenterPx(previewPath[0].col, previewPath[0].row, ts);
+        ctx.moveTo(startPx.x, startPx.y);
+        for (let i = 1; i < previewPath.length; i++) {
+          const pt = tileCenterPx(previewPath[i].col, previewPath[i].row, ts);
+          ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 3. Pill informativa cerca del extremo del trazo
+      const lastStep = previewPath[previewPath.length - 1];
+      const anchorPx = targetNode
+        ? tileCenterPx(targetNode.col, targetNode.row, ts)
+        : hover.worldPos ?? tileCenterPx(lastStep.col, lastStep.row, ts);
+
       ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
       const w = ctx.measureText(pillText).width + 14;
-      const bx = p1.x - w * 0.5;
-      const by = p1.y - 34;
+      const bx = anchorPx.x - w * 0.5;
+      const by = anchorPx.y - 36;
       ctx.fillStyle = valid ? '#FBF9F5' : '#FEF2F2';
       ctx.strokeStyle = valid ? '#2D7D5B' : '#DC2626';
       ctx.lineWidth = 1.5;
@@ -507,7 +606,7 @@ export class GameRenderer {
       ctx.fillStyle = valid ? '#222428' : '#991B1B';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(pillText, p1.x, by + 10.5);
+      ctx.fillText(pillText, anchorPx.x, by + 10.5);
       ctx.restore();
     }
   }

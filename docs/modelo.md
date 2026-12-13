@@ -41,11 +41,10 @@ Pueblo Capicúa (`TOWN_NODE_ID`). El jugador solo coloca secaderos y empaques (`
 *Código:* `NODE_SPECS[...].stage` en `src/simulation/constants.ts`.
 
 ### 2.3 Relación de conexión válida
-Sea $R \subseteq K \times K$ la relación
-$$R = \{(s,\text{SEC}),\ (\text{SEC},\text{SEC}),\ (\text{SEC},\text{EMP}),\ (\text{EMP},\text{EMP}),\ (\text{EMP},t)\}.$$
-Equivalentemente: $(a,b) \in R \iff \sigma(b) - \sigma(a) \in \{0,1\}$, $a \ne t$ y $(a,b) \ne (s,s)$.
-($R$ no es reflexiva en $s$ ni en $t$, no es simétrica y no es transitiva: $(s,\text{SEC}),(\text{SEC},\text{EMP}) \in R$
-pero $(s,\text{EMP}) \notin R$.)
+Sea $R \subseteq K \times K$ la relación de etapas consecutivas
+$$R = \{(s,\text{SEC}),\ (\text{SEC},\text{EMP}),\ (\text{EMP},t)\}.$$
+Equivalentemente: $(a,b) \in R \iff \sigma(b) - \sigma(a) = 1$.
+($R$ es irreflexiva, asimétrica y no transitiva: no se permiten conexiones $\text{SEC}\to\text{SEC}$, $\text{EMP}\to\text{EMP}$ ni saltos $(s,\text{EMP})$.)
 *Código:* `isValidStageLink()` en `src/simulation/engine.ts`.
 
 ### 2.4 La red del jugador
@@ -53,7 +52,7 @@ La red construida es un **multigrafo dirigido ponderado y capacitado**
 $$G = (V, E, \text{orig}, \text{dest}, w, c)$$
 donde
 - $V$ es el conjunto finito de nodos **descubiertos** (las fincas aún ocultas no cuentan); cada $v$ ocupa una celda $p(v) \in M$ distinta;
-- $E$ es el conjunto finito de aristas (rutas) entre nodos de $V$ y $\text{orig}, \text{dest} : E \to V$; cada arista tiene un tipo $k(e) \in \{\text{sendero}, \text{carretera}, \text{puente}, \text{dron}\}$;
+- $E$ es el conjunto finito de aristas (rutas) entre nodos de $V$ y $\text{orig}, \text{dest} : E \to V$; cada arista tiene un tipo $k(e) \in \{\text{sendero}, \text{carretera}, \text{puente}, \text{dron}\}$ y un **camino discreto ortogonal** en la cuadrícula $P(e) = (c_0, c_1, \dots, c_m)$ de celdas distintas de $M$, con $c_0 = p(\text{orig}(e))$, $c_m = p(\text{dest}(e))$, $m \ge 1$ y $\lVert c_i - c_{i-1} \rVert_1 = 1$ para todo $i \in \{1,\dots,m\}$;
 - se permiten aristas paralelas (hasta 4 por par ordenado), pero no lazos;
 - $w : E \to \mathbb{R}_{>0}$ es el **peso** (tiempo/costo de recorrido);
 - $c : E \to \mathbb{Z}_{\ge 0}$ es la **capacidad** (unidades por ciclo).
@@ -61,17 +60,14 @@ donde
 **Regla de construcción (invariante de $G$).** Toda arista cumple
 $$(\kappa(\text{orig}(e)),\ \kappa(\text{dest}(e))) \in R.$$
 *Código:* clase `Graph` (`src/core/graph/Graph.ts`) rechaza lazos, pesos $\le 0$ y capacidades $< 0$;
-`canPlaceEdge()` exige la regla de $R$ y el máximo de paralelas.
+`canPlaceEdge()` y `validateTilePath()` exigen la regla de $R$, el camino ortogonal simple sobre $M$ y el máximo de paralelas.
 
-**Peso de una arista.** Si $e$ une $p(u)$ y $p(v)$ y $L = \lVert p(v) - p(u) \rVert$, se divide el
-segmento en $n = \max(8, \lceil 4L \rceil)$ tramos y se muestrea el terreno en el punto medio $x_i$ de cada uno
-(el segmento se recorre siempre en el mismo orden, así que el muestreo no depende del sentido). El peso
-base es
-$$\tilde w(e) = \begin{cases}\tfrac{L}{n}\sum_{i=1}^{n} \omega(\tau(x_i)) & \text{sendero o puente,}\\ 0.5\,L & \text{carretera o dron,}\end{cases}$$
+**Peso discreto de una arista.** Si $e$ recorre el camino discreto de casillas $P(e) = (c_0, c_1, \dots, c_m)$ entre $p(u)$ y $p(v)$, su peso base es la suma exacta de los pesos individuales de cada casilla recorrida (sin ambigüedad al cruzar fronteras de biomas):
+$$\tilde w(e) = \begin{cases}\displaystyle\sum_{i=0}^{m} \omega(\tau(c_i)) & \text{sendero o puente,}\\[8pt] 0.5\,(m + 1) & \text{carretera o dron,}\end{cases}$$
 y el peso es $w(e) = \max\big(0.5,\ \varphi(u)\,\tilde w(e)\big)$ redondeado a 0.1, donde $\varphi(u)$ es el
 factor de transporte del hongo si $u$ es una finca (pradera $0.85$, bosque $1$, desierto $1.15$, pantano
-$1.45$, montaña $1.75$) y $\varphi(u)=1$ si no.
-*Código:* `computeEdgeMetrics()` en `src/simulation/map.ts`, `MUSHROOM_SPECS` en `constants.ts`.
+$1.45$, montaña $1.75$) y $\varphi(u)=1$ si no. Los cambios de bioma de $e$ son exactamente los pasos $i \in \{1,\dots,m\}$ donde $\tau(c_i) \ne \tau(c_{i-1})$.
+*Código:* `computeEdgeMetrics()`, `validateTilePath()`, `extendOrthogonalPath()` y `findShortestTilePath()` en `src/simulation/map.ts`, `MUSHROOM_SPECS` en `constants.ts`.
 
 **Capacidad de una arista.** Al construirla se guarda $c_0(e) = c_k + 5\,\ell(\text{orig}(e))$, con
 $c_{\text{sendero}}=10$, $c_{\text{carretera}}=25$, $c_{\text{puente}}=15$, $c_{\text{dron}}=20$ y
@@ -149,16 +145,10 @@ $$D_1 = 20, \qquad D_n = 2D_{n-1} + 10 \quad (n \ge 2).$$
 
 ## 4. Resultados y demostraciones
 
-### Proposición 1 (todo producto se seca y se empaca)
-*Todo camino dirigido en $G$ de una finca al mercado pasa por al menos un secadero y, después, por al
-menos un empaque.*
+### Proposición 1 (todo producto se seca y se empaca, y $G$ es acíclico)
+*$G$ no contiene ciclos dirigidos y todo camino dirigido en $G$ de una finca al mercado tiene longitud exacta $3$, pasando por un único secadero y, después, por un único empaque.*
 
-**Demostración.** Sea $v_0 v_1 \cdots v_k$ un camino con $\kappa(v_0)=s$ y $\kappa(v_k)=t$. Por la
-regla de construcción, cada arista cumple $(\kappa(v_{i-1}),\kappa(v_i))\in R$, y en todo par de $R$ la
-etapa sube 0 o 1: $\sigma(v_i)-\sigma(v_{i-1}) \in \{0,1\}$. La sucesión $\sigma(v_0)=0,\dots,\sigma(v_k)=3$
-es entonces no decreciente y avanza de a lo sumo 1 por paso, así que toma todos los valores
-intermedios; en particular existen $i<j$ con $\sigma(v_i)=1$ y $\sigma(v_j)=2$, es decir, $v_i$ es un
-secadero y $v_j$ un empaque. (Además, $i<j$ porque la sucesión no decrece.) $\blacksquare$
+**Demostración.** Por la regla de construcción, toda arista $e$ cumple $(\kappa(\text{orig}(e)),\kappa(\text{dest}(e)))\in R$, es decir, $\sigma(\text{dest}(e)) - \sigma(\text{orig}(e)) = 1$. En cualquier camino dirigido $v_0 v_1 \cdots v_k$ se tiene entonces $\sigma(v_i) = \sigma(v_0) + i$. En particular, $\sigma(v_k) = \sigma(v_0) + k > \sigma(v_0)$ para $k \ge 1$, así que $v_k \ne v_0$ y $G$ es un DAG. Si además $\kappa(v_0)=s$ ($\sigma=0$) y $\kappa(v_k)=t$ ($\sigma=3$), necesariamente $k=3$, $\sigma(v_1)=1$ ($v_1$ es secadero) y $\sigma(v_2)=2$ ($v_2$ es empaque). $\blacksquare$
 
 **Consecuencia en el juego:** no hay forma de vender producto crudo; por eso la calidad mínima de lo que
 llega al mercado ya incluye las bonificaciones de secado y empaque.
@@ -230,15 +220,13 @@ cuello de botella de un hito al siguiente. *(La hipótesis $\sum c(e) < 10^6$ se
 ruta tiene capacidad a lo sumo $25+15+4+21=65$, así que harían falta más de 15 000 rutas.)*
 
 ### Proposición 5 (cuándo la eficiencia de infraestructura no pasa de 100 %)
-Para $u,v \in V$ sea $w_T(u,v)$ el peso de un sendero entre $u$ y $v$ sin factor de transporte (el peso de
-$\{u,v\}$ en $K_V$). *Si la proyección no dirigida de $G$ es conexa y toda arista $e$ entre $u$ y $v$ cumple
+Para $u,v \in V$ sea $w_T(u,v) = \min_{P: p(u)\leadsto p(v)} \sum_{c \in P} \omega(\tau(c))$ el peso mínimo de un sendero discreto ortogonal entre $p(u)$ y $p(v)$ sin factor de transporte (el peso de
+$\{u,v\}$ en $K_V$; es simétrico porque invertir $P$ recorre exactamente las mismas casillas). *Si la proyección no dirigida de $G$ es conexa y toda arista $e$ entre $u$ y $v$ cumple
 $w(e) \ge w_T(u,v)$, entonces $\sum_{e\in E} w(e) \ge w(\text{MST})$, con igualdad si y solo si las aristas de
-$G$ forman un árbol de expansión mínima de $K_V$. Así la razón $w(\text{MST})/\sum w(e)$ es a lo sumo 1, y
-vale 1 exactamente cuando el jugador construyó un MST (el juego la muestra redondeada como porcentaje).*
+$G$ forman un árbol de expansión mínima de $K_V$ y cada una sigue un camino discreto de peso mínimo en la cuadrícula. Así la razón $w(\text{MST})/\sum w(e)$ es a lo sumo 1, y
+vale 1 exactamente en ese caso óptimo (el juego la muestra redondeada como porcentaje).*
 
-La hipótesis se cumple para todo sendero o puente que no salga de la finca de pradera: usan los mismos
-pesos de terreno que $w_T$ y su factor es $\varphi\ge1$ (y redondear o tomar $\max(0.5,\cdot)$ no cambia el
-orden).
+La hipótesis se cumple para cualquier sendero o puente trazado por el jugador que no salga de la finca de pradera: su camino discreto $P(e)$ satisface $\tilde w(e) = \sum_{c\in P(e)}\omega(\tau(c)) \ge w_T(u,v)$ y su factor es $\varphi\ge1$.
 
 **Demostración.** Como la proyección de $G$ es conexa, contiene un árbol de expansión $T$; reemplazando
 cada arista de $T$ por la arista correspondiente de $K_V$ obtenemos un árbol de expansión $T'$ de $K_V$ con

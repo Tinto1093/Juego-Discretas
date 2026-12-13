@@ -838,7 +838,6 @@ export class ModalController {
     this.charBackdrop.classList.toggle('visible', state.characterMenuOpen);
     if (!state.characterMenuOpen) {
       this.charMenuTab = 'portrait';
-      this.disarmResetConfirm();
       this.lastCharSig = 'closed';
       return;
     }
@@ -1323,8 +1322,10 @@ export class ModalController {
         return;
       }
       this.disarmResetConfirm();
+      state.paused = false;
       state.characterMenuOpen = false;
       this.charMenuTab = 'portrait';
+      this.pauseTab = 'controls';
       this.callbacks.onReset();
       this.update(state);
     };
@@ -1350,6 +1351,7 @@ export class ModalController {
     const open = state.paused && !state.introOpen;
     this.pauseBackdrop.classList.toggle('visible', open);
     if (!open) {
+      this.disarmResetConfirm();
       this.lastPauseSig = '';
       return;
     }
@@ -1390,6 +1392,7 @@ export class ModalController {
         this.callbacks.onStateChanged();
       }),
       makeNav('Controles', this.pauseTab === 'controls', () => {
+        this.disarmResetConfirm();
         this.pauseTab = 'controls';
         this.update(state);
       }),

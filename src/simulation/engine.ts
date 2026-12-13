@@ -59,6 +59,8 @@ import {
   getBiomeWearPerCycle,
   getCell,
   getMushroomSpecForTerrain,
+  validateTilePath,
+  type TileCoord,
 } from './map';
 import {
   LOGISTICS_DAG_NODES,
@@ -95,6 +97,7 @@ export interface EdgeValidation extends ActionValidation {
   crossedBiomes?: TerrainType[];
   biomeCrossings?: number;
   toll?: number;
+  path?: TileCoord[];
 }
 
 const REVIEW_AUTHORS = [
@@ -181,12 +184,24 @@ export function isValidStageLink(fromKind: NodeKind, toKind: NodeKind): ActionVa
 
   const validPairs: Record<NodeKind, NodeKind[]> = {
     source: ['dryer'],
-    dryer: ['dryer', 'packer'],
-    packer: ['packer', 'market'],
+    dryer: ['packer'],
+    packer: ['market'],
     market: [],
   };
 
   if (!validPairs[fromKind].includes(toKind)) {
+    if (fromKind === 'dryer' && toKind === 'dryer') {
+      return {
+        ok: false,
+        reason: 'No se puede conectar Secadero con Secadero: conéctalo a un Empaque.',
+      };
+    }
+    if (fromKind === 'packer' && toKind === 'packer') {
+      return {
+        ok: false,
+        reason: 'No se puede conectar Empaque con Empaque: conéctalo a Pueblo Capicúa.',
+      };
+    }
     if (fromKind === 'source' && toKind !== 'dryer') {
       return { ok: false, reason: 'Los hongos del Proveedor deben pasar primero por un Secadero.' };
     }
@@ -207,6 +222,7 @@ export function canPlaceEdge(
   fromId: NodeId,
   toId: NodeId,
   kind: EdgeKind = 'trail',
+  customPath?: ReadonlyArray<TileCoord>,
 ): EdgeValidation {
   if (fromId === toId) {
     return { ok: false, reason: 'No se permiten auto-lazos en un mismo nodo.' };
@@ -232,6 +248,16 @@ export function canPlaceEdge(
     };
   }
 
+  const fromCoord: TileCoord = { col: fromNode.col, row: fromNode.row };
+  const toCoord: TileCoord = { col: toNode.col, row: toNode.row };
+
+  if (customPath !== undefined) {
+    const pathCheck = validateTilePath(state.map, fromCoord, toCoord, customPath);
+    if (!pathCheck.ok) {
+      return pathCheck;
+    }
+  }
+
   const originTerrain =
     fromNode.kind === 'source'
       ? getCell(state.map, fromNode.col, fromNode.row)?.terrain
@@ -239,10 +265,11 @@ export function canPlaceEdge(
 
   const metrics = computeEdgeMetrics(
     state.map,
-    { col: fromNode.col, row: fromNode.row },
-    { col: toNode.col, row: toNode.row },
+    fromCoord,
+    toCoord,
     kind,
     originTerrain,
+    customPath,
   );
 
   if (state.budget < metrics.buildCost) {
@@ -254,6 +281,7 @@ export function canPlaceEdge(
       crossedBiomes: metrics.crossedBiomes,
       biomeCrossings: metrics.biomeCrossings,
       toll: metrics.toll,
+      path: metrics.path,
     };
   }
 
@@ -264,6 +292,7 @@ export function canPlaceEdge(
     crossedBiomes: metrics.crossedBiomes,
     biomeCrossings: metrics.biomeCrossings,
     toll: metrics.toll,
+    path: metrics.path,
   };
 }
 
@@ -896,8 +925,9 @@ export function placeEdge(
   fromId: NodeId,
   toId: NodeId,
   kind: EdgeKind = 'trail',
+  customPath?: ReadonlyArray<TileCoord>,
 ): EdgeValidation {
-  const check = canPlaceEdge(state, fromId, toId, kind);
+  const check = canPlaceEdge(state, fromId, toId, kind, customPath);
   if (!check.ok) {
     state.statusMessage = check.reason ?? 'No se pudo trazar el sendero.';
     return check;
@@ -916,6 +946,7 @@ export function placeEdge(
     from: fromId,
     to: toId,
     kind,
+    path: check.path ?? [],
     weight,
     capacity,
     cost,
@@ -960,6 +991,7 @@ export function deleteNode(state: GameState, nodeId: NodeId): boolean {
   state.edges = state.edges.filter((e) => e.from !== nodeId && e.to !== nodeId);
   if (state.selectedEdgeStartNodeId === nodeId) {
     state.selectedEdgeStartNodeId = null;
+    state.draftEdgePath = [];
   }
   if (state.selectedNodeId === nodeId) {
     state.selectedNodeId = null;
@@ -1209,6 +1241,7 @@ export function getEdgeUpgradeCost(
     { col: toNode.col, row: toNode.row },
     nextKind,
     originTerrain,
+    edge.path,
   );
   return Math.max(15, nextMetrics.buildCost - edge.cost);
 }
@@ -1289,10 +1322,12 @@ export function upgradeEdge(
     { col: toNode.col, row: toNode.row },
     nextKind,
     originTerrain,
+    edge.path,
   );
 
   state.budget -= cost;
   edge.kind = nextKind;
+  edge.path = nextMetrics.path;
   edge.weight = nextMetrics.weight;
   edge.capacity = EDGE_SPECS[nextKind].capacity + fromNode.capacityLevel * NODE_CAPACITY_STEP;
   edge.cost = nextMetrics.buildCost;
