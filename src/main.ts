@@ -137,6 +137,8 @@ function isUiOverlayOpen(): boolean {
   return (
     state.titleMenuOpen ||
     state.introOpen ||
+    state.welcomeOpen ||
+    state.playerAppOpen ||
     state.carlitosPcOpen ||
     modals.isLogisticsTreeOpen() ||
     state.graphModalOpen ||
@@ -186,6 +188,7 @@ function triggerPrimaryInteract(): void {
   if (state.viewMode === 'interior') {
     const res = interactInInterior(state);
     if (res.handled) {
+      if (res.openMap) fitCamera();
       if (isUiOverlayOpen()) clearHeldInputs();
       saveGameState(state);
       syncUi();
@@ -340,6 +343,8 @@ modals = new ModalController(hudRoot, sprites, {
     saveGameState(state);
     state.paused = false;
     state.characterMenuOpen = false;
+    state.playerAppOpen = false;
+    state.welcomeOpen = false;
     state.graphModalOpen = false;
     state.carlitosPcOpen = false;
     state.activeDialogue = null;
@@ -349,6 +354,9 @@ modals = new ModalController(hudRoot, sprites, {
       titleAudio.start();
     }
     syncUi();
+  },
+  onOpenMap: () => {
+    switchView('network');
   },
 });
 
@@ -367,6 +375,8 @@ titleMenu = new TitleMenuController(hudRoot, titleAudio, {
     state.titleMenuOpen = false;
     state.introOpen = true;
     state.introSeen = false;
+    state.welcomeOpen = true;
+    state.welcomeSeen = false;
     clearHeldInputs();
     fitCamera();
     syncUi();
@@ -645,6 +655,22 @@ window.addEventListener('keydown', (e) => {
     if ((e.code === 'Space' || e.key === 'Enter') && !e.repeat) {
       e.preventDefault();
       modals.advanceIntro(state);
+    }
+    return;
+  }
+
+  if (state.welcomeOpen) {
+    if ((e.key === 'Escape' || e.key === 'Enter' || e.code === 'Space') && !e.repeat) {
+      e.preventDefault();
+      modals.closeWelcome(state);
+    }
+    return;
+  }
+
+  if (state.playerAppOpen) {
+    if (e.key === 'Escape' && !e.repeat) {
+      e.preventDefault();
+      modals.closePlayerApp(state);
     }
     return;
   }

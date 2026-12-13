@@ -89,18 +89,6 @@ const EDGE_UPGRADE_LABELS: Record<EdgeKind, string> = {
   drone: 'Dron',
 };
 
-const MINIMAP_W = 252; // 50 % más grande (antes 168×108)
-const MINIMAP_H = 162;
-
-const MINIMAP_TERRAIN_COLORS: Record<TerrainType, string> = {
-  meadow: '#A8CC8C',
-  forest: '#4A7C59',
-  desert: '#E2C482',
-  swamp: '#64857A',
-  mountain: '#7B808C',
-  road: '#CBB79B',
-};
-
 const GENERIC_STATUS_PREFIXES = [
   'Mapa de Red:',
   'Estás en Pueblo',
@@ -137,11 +125,6 @@ const NETWORK_ERROR_PREFIXES = [
 export class HudController {
   private readonly root: HTMLElement;
   private readonly callbacks: HudCallbacks;
-
-  private minimapBtn!: HTMLButtonElement;
-  private minimapCanvas!: HTMLCanvasElement;
-  private minimapCtx: CanvasRenderingContext2D | null = null;
-  private minimapTerrainCache: HTMLCanvasElement | null = null;
 
   private kpiBudget!: HTMLElement;
   private kpiReputation!: HTMLElement;
@@ -186,32 +169,12 @@ export class HudController {
     const topRow = document.createElement('div');
     topRow.className = 'hud-top-row';
 
-    // Arriba izquierda: Minimapa [M] + 4 KPIs al lado + Caja de Misiones y Tooltip debajo
+    // Arriba izquierda: 4 KPIs + Caja de Misiones grande debajo (sin minimapa)
     const topLeft = document.createElement('div');
     topLeft.className = 'hud-top-left';
 
     const topLeftRow = document.createElement('div');
     topLeftRow.className = 'hud-top-left-row';
-
-    this.minimapBtn = document.createElement('button');
-    this.minimapBtn.type = 'button';
-    this.minimapBtn.className = 'hud-minimap-btn';
-    this.minimapBtn.title = 'Abrir / alternar Mapa de Red [M]';
-    this.minimapBtn.onclick = () => {
-      this.minimapBtn.blur();
-      this.callbacks.onToggleMap();
-    };
-
-    this.minimapCanvas = document.createElement('canvas');
-    this.minimapCanvas.width = MINIMAP_W;
-    this.minimapCanvas.height = MINIMAP_H;
-    this.minimapCtx = this.minimapCanvas.getContext('2d');
-
-    const minimapBadge = document.createElement('span');
-    minimapBadge.className = 'minimap-key';
-    minimapBadge.textContent = '[M]';
-
-    this.minimapBtn.append(this.minimapCanvas, minimapBadge);
 
     const kpis = document.createElement('div');
     kpis.className = 'hud-kpis';
@@ -222,7 +185,7 @@ export class HudController {
       <div class="kpi"><span class="kpi-label">Jornada</span><span class="kpi-value" id="kpi-day">Día 1</span></div>
     `;
 
-    topLeftRow.append(this.minimapBtn, kpis);
+    topLeftRow.append(kpis);
 
     this.missionsBoxEl = document.createElement('div');
     this.missionsBoxEl.className = 'hud-missions-box';
@@ -459,8 +422,6 @@ export class HudController {
     this.missionsBoxEl.classList.toggle('completed', mission.completed);
 
     const isNetwork = state.viewMode === 'network';
-    this.minimapBtn.classList.toggle('active', isNetwork);
-    this.renderMinimap(state);
 
     const nextPauseText = state.paused ? 'Reanudar' : 'Pausa';
     if (this.pauseBtn.textContent !== nextPauseText) {
@@ -964,79 +925,5 @@ export class HudController {
     }
     const isError = NETWORK_ERROR_PREFIXES.some((prefix) => msg.startsWith(prefix));
     return { text: isError ? msg : `${msg}${tollSuffix}`, isError };
-  }
-
-  private ensureMinimapTerrainCache(state: GameState): HTMLCanvasElement {
-    if (this.minimapTerrainCache) return this.minimapTerrainCache;
-    const offscreen = document.createElement('canvas');
-    offscreen.width = MINIMAP_W;
-    offscreen.height = MINIMAP_H;
-    const octx = offscreen.getContext('2d');
-    if (octx) {
-      const { cols, rows, cells } = state.map;
-      for (let r = 0; r < rows; r++) {
-        const y0 = Math.floor((r * MINIMAP_H) / rows);
-        const y1 = Math.ceil(((r + 1) * MINIMAP_H) / rows);
-        for (let c = 0; c < cols; c++) {
-          const x0 = Math.floor((c * MINIMAP_W) / cols);
-          const x1 = Math.ceil(((c + 1) * MINIMAP_W) / cols);
-          octx.fillStyle = MINIMAP_TERRAIN_COLORS[cells[r][c].terrain];
-          octx.fillRect(x0, y0, x1 - x0, y1 - y0);
-        }
-      }
-    }
-    this.minimapTerrainCache = offscreen;
-    return offscreen;
-  }
-
-  private renderMinimap(state: GameState): void {
-    const ctx = this.minimapCtx;
-    if (!ctx) return;
-
-    const { cols, rows } = state.map;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.ensureMinimapTerrainCache(state), 0, 0);
-
-    const toMiniX = (col: number): number => ((col + 0.5) / cols) * MINIMAP_W;
-    const toMiniY = (row: number): number => ((row + 0.5) / rows) * MINIMAP_H;
-
-    // Aristas entre nodos descubiertos
-    for (const edge of state.edges) {
-      const from = getNodeById(state, edge.from);
-      const to = getNodeById(state, edge.to);
-      if (!from?.discovered || !to?.discovered) continue;
-      ctx.strokeStyle = state.analysis.shortestPathEdgeIds.has(edge.id) ? '#22D3EE' : '#1E293B';
-      ctx.lineWidth = state.analysis.shortestPathEdgeIds.has(edge.id) ? 1.8 : 1.2;
-      ctx.beginPath();
-      ctx.moveTo(toMiniX(from.col), toMiniY(from.row));
-      ctx.lineTo(toMiniX(to.col), toMiniY(to.row));
-      ctx.stroke();
-    }
-
-    // Nodos descubiertos
-    for (const node of state.nodes) {
-      if (!node.discovered) continue;
-      const x = Math.round(toMiniX(node.col));
-      const y = Math.round(toMiniY(node.row));
-      const color =
-        node.kind === 'source'
-          ? '#22C55E'
-          : node.kind === 'dryer'
-            ? '#F59E0B'
-            : node.kind === 'packer'
-              ? '#3B82F6'
-              : '#EF4444';
-
-      ctx.fillStyle = '#140B06';
-      ctx.fillRect(x - 4, y - 4, 8, 8);
-      ctx.fillStyle = color;
-      ctx.fillRect(x - 3, y - 3, 6, 6);
-
-      if (node.id === state.currentNodeId) {
-        ctx.strokeStyle = '#FACC15';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x - 6, y - 6, 12, 12);
-      }
-    }
   }
 }

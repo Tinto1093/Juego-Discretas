@@ -1506,24 +1506,31 @@ describe('Interacciones ampliadas [E] en pueblo e interiores (R1)', () => {
     const state = createInitialGameState();
     const { sourceId } = buildBasicChain(state);
 
-    // 1. Tu Casa: inspect_desk e inspect_prop + exit_mat
+    // 1. Tu Casa (14×10): open_player_app en escritorio (ya descubierta Polla Joven), locked_door en padres, open_map en pared y exit_mat
     enterInterior(state, 'player_house');
-    state.interior!.playerX = 4.5;
-    state.interior!.playerY = 2.5;
-    expect(getNearbyInteriorStation(state)?.action).toBe('inspect_desk');
+    state.interior!.playerX = 3.5;
+    state.interior!.playerY = 3.2;
+    expect(getNearbyInteriorStation(state)?.action).toBe('open_player_app');
+    expect(interactInInterior(state).openPlayerApp).toBe(true);
+    expect(state.playerAppOpen).toBe(true);
+    state.playerAppOpen = false;
+
+    // Mapa grande en la pared de tu cuarto abre la vista Red
+    state.interior!.playerX = 2.5;
+    state.interior!.playerY = 1.2;
+    expect(getNearbyInteriorStation(state)?.action).toBe('open_map');
+
+    // Puerta de tus padres cerrada con llave
+    state.interior!.playerX = 11.5;
+    state.interior!.playerY = 5.2;
+    expect(getNearbyInteriorStation(state)?.action).toBe('locked_door');
     expect(interactInInterior(state).handled).toBe(true);
     expect(state.activeDialogue?.npcId).toBe('inspect');
     applyDialogueOption(state, 'close');
 
-    state.interior!.playerX = 8.5;
-    state.interior!.playerY = 1.5;
-    expect(getNearbyInteriorStation(state)?.action).toBe('inspect_prop');
-    expect(interactInInterior(state).handled).toBe(true);
-    expect(state.activeDialogue?.npcId).toBe('inspect');
-    applyDialogueOption(state, 'close');
-
-    state.interior!.playerX = 4.6;
-    state.interior!.playerY = 5.6;
+    // Salida de Tu Casa en (6.5, 8.6)
+    state.interior!.playerX = 6.5;
+    state.interior!.playerY = 8.6;
     const exitStation = getNearbyInteriorStation(state);
     expect(exitStation?.id).toBe('exit_mat');
     expect(exitStation?.action).toBe('exit');

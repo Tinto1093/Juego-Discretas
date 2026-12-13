@@ -8,6 +8,7 @@ import {
   getEffectiveEdgeCapacity,
   getNodeById,
   registerOrderWithCarlitos,
+  sellOrPackFromHouse,
   unlockLogisticsUpgrade,
   unlockWebUpgrade,
 } from '../simulation/engine';
@@ -38,6 +39,7 @@ export interface ModalCallbacks {
   onFitView: () => void;
   onReset: () => void;
   onOpenTitleMenu: () => void;
+  onOpenMap: () => void;
 }
 
 const WEB_BRANCH_ORDER: WebBranchId[] = [
@@ -357,6 +359,14 @@ export class ModalController {
   private introSlideIndex = 0;
   private lastIntroSig = '';
 
+  private readonly welcomeBackdrop: HTMLElement;
+  private readonly welcomeDialog: HTMLElement;
+  private lastWelcomeSig = '';
+
+  private readonly playerAppBackdrop: HTMLElement;
+  private readonly playerAppDialog: HTMLElement;
+  private lastPlayerAppSig = '';
+
   private readonly dialogueBox: HTMLElement;
   private lastDialogueSig = '';
   private typewriterTimer: number | null = null;
@@ -438,6 +448,24 @@ export class ModalController {
     this.introDialog.setAttribute('aria-modal', 'true');
     this.introBackdrop.appendChild(this.introDialog);
 
+    // 6. Modal de bienvenida (controles y acceso a menús básicos)
+    this.welcomeBackdrop = document.createElement('div');
+    this.welcomeBackdrop.className = 'modal-backdrop welcome-backdrop';
+    this.welcomeDialog = document.createElement('div');
+    this.welcomeDialog.className = 'welcome-modal';
+    this.welcomeDialog.setAttribute('role', 'dialog');
+    this.welcomeDialog.setAttribute('aria-modal', 'true');
+    this.welcomeBackdrop.appendChild(this.welcomeDialog);
+
+    // 7. Consola operativa de la app en el escritorio de Tu Casa
+    this.playerAppBackdrop = document.createElement('div');
+    this.playerAppBackdrop.className = 'modal-backdrop player-app-backdrop';
+    this.playerAppDialog = document.createElement('div');
+    this.playerAppDialog.className = 'player-app-modal';
+    this.playerAppDialog.setAttribute('role', 'dialog');
+    this.playerAppDialog.setAttribute('aria-modal', 'true');
+    this.playerAppBackdrop.appendChild(this.playerAppDialog);
+
     root.append(
       this.pcBackdrop,
       this.graphBackdrop,
@@ -445,6 +473,8 @@ export class ModalController {
       this.dialogueBox,
       this.pauseBackdrop,
       this.introBackdrop,
+      this.welcomeBackdrop,
+      this.playerAppBackdrop,
     );
   }
 
@@ -541,14 +571,208 @@ export class ModalController {
     this.callbacks.onStateChanged();
   }
 
+  closeWelcome(state: GameState): void {
+    if (!state.welcomeOpen && state.welcomeSeen) return;
+    state.welcomeOpen = false;
+    state.welcomeSeen = true;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
+  closePlayerApp(state: GameState): void {
+    if (!state.playerAppOpen) return;
+    state.playerAppOpen = false;
+    this.update(state);
+    this.callbacks.onStateChanged();
+  }
+
   update(state: GameState): void {
     this.currentState = state;
     this.updateIntroOverlay(state);
+    this.updateWelcomeModal(state);
+    this.updatePlayerAppModal(state);
     this.updateCarlitosPc(state);
     this.updateGraphModal(state);
     this.updateCharacterMenu(state);
     this.updateDialogue(state);
     this.updatePauseMenu(state);
+  }
+
+  private updateWelcomeModal(state: GameState): void {
+    const open = state.welcomeOpen && !state.introOpen && !state.titleMenuOpen;
+    this.welcomeBackdrop.classList.toggle('visible', open);
+    if (!open) {
+      this.lastWelcomeSig = 'closed';
+      return;
+    }
+    if (this.lastWelcomeSig === 'open') return;
+    this.lastWelcomeSig = 'open';
+
+    this.welcomeDialog.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'welcome-head';
+    head.innerHTML = `
+      <span class="welcome-kicker">BIENVENIDO A TU CUARTO</span>
+      <h2 class="welcome-title">Controles y menús básicos</h2>
+    `;
+
+    const grid = document.createElement('div');
+    grid.className = 'welcome-grid';
+    grid.innerHTML = `
+      <div class="welcome-section">
+        <h3>Controles básicos</h3>
+        <div class="welcome-row"><kbd>WASD / Flechas</kbd><span>Moverte por tu casa, pueblo y finca</span></div>
+        <div class="welcome-row"><kbd>E</kbd><span>Interactuar, hablar o usar muebles</span></div>
+        <div class="welcome-row"><kbd>F</kbd><span>Menú de personaje e inventario</span></div>
+        <div class="welcome-row"><kbd>P / Esc</kbd><span>Pausar, cerrar menús o salir</span></div>
+      </div>
+      <div class="welcome-section">
+        <h3>Cómo abrir los menús</h3>
+        <div class="welcome-row"><kbd>M / Tab</kbd><span>Abrir el <strong>Mapa de Red</strong> (o usa el <strong>mapa grande en la pared</strong> de tu cuarto)</span></div>
+        <div class="welcome-row"><kbd>Escritorio</kbd><span>Tu app diaria tras hablar con Carlitos: publicar lotes, vender y ver reseñas</span></div>
+        <div class="welcome-row"><kbd>Carlitos</kbd><span>Todas las <strong>mejoras de la app</strong> y proveedores (árbol DAG)</span></div>
+      </div>
+    `;
+
+    const footer = document.createElement('div');
+    footer.className = 'welcome-footer';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn pc-upload-btn welcome-ok-btn';
+    okBtn.textContent = '¡Entendido! [Enter]';
+    okBtn.onclick = () => {
+      okBtn.blur();
+      this.closeWelcome(state);
+    };
+    footer.appendChild(okBtn);
+
+    this.welcomeDialog.append(head, grid, footer);
+  }
+
+  private updatePlayerAppModal(state: GameState): void {
+    const open = state.playerAppOpen && !state.titleMenuOpen;
+    this.playerAppBackdrop.classList.toggle('visible', open);
+    if (!open) {
+      this.lastPlayerAppSig = 'closed';
+      return;
+    }
+
+    const sig = [
+      state.budget,
+      state.reputation.toFixed(2),
+      state.town.suspicion,
+      state.town.houseHeat,
+      state.town.rawMushrooms,
+      state.town.rawQuality,
+      state.town.registeredOrders,
+      state.town.registeredQuality,
+      state.reviews.length,
+      state.reviews[0]?.id ?? '',
+    ].join('|');
+    if (sig === this.lastPlayerAppSig) return;
+    this.lastPlayerAppSig = sig;
+
+    this.playerAppDialog.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.className = 'player-app-head';
+    head.innerHTML = `
+      <div>
+        <span class="player-app-kicker">ESCRITORIO DE TU CUARTO</span>
+        <h2 class="player-app-title">Mi App · Operación Diaria</h2>
+      </div>
+    `;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn';
+    closeBtn.textContent = 'Cerrar [Esc]';
+    closeBtn.onclick = () => {
+      closeBtn.blur();
+      this.closePlayerApp(state);
+    };
+    head.appendChild(closeBtn);
+
+    const kpis = document.createElement('div');
+    kpis.className = 'player-app-kpis';
+    kpis.innerHTML = `
+      <div class="pa-kpi"><span>Dinero</span><strong>$${state.budget}</strong></div>
+      <div class="pa-kpi"><span>Reputación</span><strong>${state.reputation.toFixed(1)}★</strong></div>
+      <div class="pa-kpi"><span>Sospecha</span><strong>${state.town.suspicion}%</strong></div>
+      <div class="pa-kpi"><span>Calor casa</span><strong>${state.town.houseHeat}%</strong></div>
+      <div class="pa-kpi"><span>Hongos crudos</span><strong>${state.town.rawMushrooms}</strong></div>
+      <div class="pa-kpi"><span>Publicados web</span><strong>${state.town.registeredOrders}</strong></div>
+    `;
+
+    const actions = document.createElement('div');
+    actions.className = 'player-app-actions';
+
+    const publishBtn = document.createElement('button');
+    publishBtn.type = 'button';
+    publishBtn.className = 'btn pc-upload-btn';
+    publishBtn.disabled = state.town.rawMushrooms <= 0;
+    publishBtn.textContent =
+      state.town.rawMushrooms > 0
+        ? `Publicar lote en la web (${state.town.rawMushrooms} crudos)`
+        : 'Sin hongos crudos para publicar';
+    publishBtn.onclick = () => {
+      publishBtn.blur();
+      registerOrderWithCarlitos(state);
+      this.lastPlayerAppSig = '';
+      this.update(state);
+      this.callbacks.onStateChanged();
+    };
+
+    const directBtn = document.createElement('button');
+    directBtn.type = 'button';
+    directBtn.className = 'btn';
+    directBtn.disabled = state.town.rawMushrooms <= 0 && state.town.registeredOrders <= 0;
+    directBtn.textContent = 'Venta directa desde casa (+calor)';
+    directBtn.onclick = () => {
+      directBtn.blur();
+      sellOrPackFromHouse(state, 'direct_sale');
+      this.lastPlayerAppSig = '';
+      this.update(state);
+      this.callbacks.onStateChanged();
+    };
+
+    const mapBtn = document.createElement('button');
+    mapBtn.type = 'button';
+    mapBtn.className = 'btn';
+    mapBtn.textContent = 'Abrir Mapa de Red [M]';
+    mapBtn.onclick = () => {
+      mapBtn.blur();
+      state.playerAppOpen = false;
+      this.callbacks.onOpenMap();
+    };
+
+    actions.append(publishBtn, directBtn, mapBtn);
+
+    const reviewsWrap = document.createElement('div');
+    reviewsWrap.className = 'player-app-reviews';
+    const rTitle = document.createElement('h3');
+    rTitle.textContent = `Reseñas recientes (${state.reviews.length})`;
+    reviewsWrap.appendChild(rTitle);
+
+    if (state.reviews.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'player-app-empty';
+      empty.textContent = 'Aún no hay reseñas. Publica un lote y despáchalo por buzón o conecta la red.';
+      reviewsWrap.appendChild(empty);
+    } else {
+      for (const r of state.reviews.slice(0, 6)) {
+        const item = document.createElement('div');
+        item.className = `player-app-review${r.isComplaint ? ' complaint' : ''}`;
+        item.innerHTML = `<strong>${'★'.repeat(Math.max(1, Math.round(r.stars)))} ${r.author}</strong><span>${r.comment}</span>`;
+        reviewsWrap.appendChild(item);
+      }
+    }
+
+    const note = document.createElement('div');
+    note.className = 'player-app-note';
+    note.textContent =
+      '¿Quieres mejorar la app, desbloquear funciones o nuevos proveedores? Visita a Carlitos en su casa.';
+
+    this.playerAppDialog.append(head, kpis, actions, reviewsWrap, note);
   }
 
   private updateCarlitosPc(state: GameState): void {

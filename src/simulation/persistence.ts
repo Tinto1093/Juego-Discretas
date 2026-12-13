@@ -339,6 +339,8 @@ export function saveGameState(state: GameState, storage?: Storage): boolean {
       carlitosPcOpen: false,
       graphModalOpen: false,
       characterMenuOpen: false,
+      playerAppOpen: false,
+      welcomeOpen: false,
       titleMenuOpen: false,
       introOpen: false,
       activeDialogue: null,
@@ -553,6 +555,12 @@ export function loadGameState(
       carlitosPcOpen: false,
       graphModalOpen: false,
       characterMenuOpen: false,
+      playerAppOpen: false,
+      welcomeOpen: false,
+      welcomeSeen:
+        typeof saved.welcomeSeen === 'boolean'
+          ? saved.welcomeSeen
+          : saved.cycleCount > 0 || unlockedWebNodes.length > 0 || saved.totalDelivered > 0,
       titleMenuOpen: false,
       introOpen: !introSeen,
       introSeen,

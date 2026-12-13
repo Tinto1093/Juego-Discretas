@@ -32,6 +32,9 @@ export type InteriorStationAction =
   | 'upgrade_capacity'
   | 'inspect_node'
   | 'inspect_prop'
+  | 'open_map'
+  | 'open_player_app'
+  | 'locked_door'
   | 'sleep'
   | 'exit';
 
@@ -54,7 +57,55 @@ export type InteriorPropVisual =
   | 'plant'
   | 'bookshelf'
   | 'sofa'
-  | 'lamp';
+  | 'lamp'
+  | 'wall_map'
+  | 'dining_table'
+  | 'kitchen_counter'
+  | 'locked_door';
+
+export type HouseTileKind =
+  | 'wall'
+  | 'bedroom_floor'
+  | 'living_floor'
+  | 'kitchen_floor'
+  | 'locked_floor'
+  | 'locked_door'
+  | 'exit';
+
+export const PLAYER_HOUSE_COLS = 14;
+export const PLAYER_HOUSE_ROWS = 10;
+export const PLAYER_HOUSE_EXIT_TILES: ReadonlyArray<{ col: number; row: number }> = [
+  { col: 6, row: 9 },
+  { col: 7, row: 9 },
+];
+
+const HOUSE_CHAR_TO_TILE: Record<string, HouseTileKind> = {
+  W: 'wall',
+  B: 'bedroom_floor',
+  f: 'living_floor',
+  k: 'kitchen_floor',
+  p: 'locked_floor',
+  L: 'locked_door',
+  E: 'exit',
+};
+
+const PLAYER_HOUSE_TEMPLATE: readonly string[] = [
+  'WWWWWWWWWWWWWW',
+  'WBBBBWfffWpppW',
+  'WBBBBWfffWpppW',
+  'WBBBBWfffWpppW',
+  'WBBBBWfffWWLWW',
+  'WWBBWWfffffffW',
+  'WffffffffkkkkW',
+  'WffffffffkkkkW',
+  'WffffffffkkkkW',
+  'WWWWWWEEWWWWWW',
+];
+
+export const PLAYER_HOUSE_MAP: ReadonlyArray<ReadonlyArray<HouseTileKind>> =
+  PLAYER_HOUSE_TEMPLATE.map((rowStr) =>
+    Array.from(rowStr, (ch) => HOUSE_CHAR_TO_TILE[ch] ?? 'living_floor'),
+  );
 
 export type FarmTileKind =
   | 'grass'
@@ -109,6 +160,8 @@ export interface InteriorStation {
   sublabel: string;
   col: number;
   row: number;
+  width?: number;
+  height?: number;
   action: InteriorStationAction;
   accentColor: string;
   subtitle?: string;
@@ -131,6 +184,7 @@ export interface InteriorRoomDef {
   rows: number;
   exitTiles: ReadonlyArray<{ col: number; row: number }>;
   tileMap?: ReadonlyArray<ReadonlyArray<FarmTileKind>>;
+  houseTileMap?: ReadonlyArray<ReadonlyArray<HouseTileKind>>;
   stations: InteriorStation[];
 }
 
@@ -149,6 +203,13 @@ export function getInteriorDimensions(kind: InteriorKind): {
       cols: POLLITO_FARM_COLS,
       rows: POLLITO_FARM_ROWS,
       exitTiles: POLLITO_FARM_EXIT_TILES,
+    };
+  }
+  if (kind === 'player_house') {
+    return {
+      cols: PLAYER_HOUSE_COLS,
+      rows: PLAYER_HOUSE_ROWS,
+      exitTiles: PLAYER_HOUSE_EXIT_TILES,
     };
   }
   return {
@@ -174,6 +235,19 @@ export function isInteriorTileWalkable(
       tile === 'barn_floor' ||
       tile === 'corral_mud' ||
       tile === 'shade_cloth' ||
+      tile === 'exit'
+    );
+  }
+
+  if (kind === 'player_house') {
+    if (col < 0 || row < 0 || col >= PLAYER_HOUSE_COLS || row >= PLAYER_HOUSE_ROWS) {
+      return false;
+    }
+    const tile = PLAYER_HOUSE_MAP[row][col];
+    return (
+      tile === 'bedroom_floor' ||
+      tile === 'living_floor' ||
+      tile === 'kitchen_floor' ||
       tile === 'exit'
     );
   }
@@ -234,7 +308,9 @@ export function enterInterior(
   const spawn =
     kind === 'pollito_farm'
       ? { playerX: 7.0, playerY: 7.2 }
-      : { playerX: 4.5, playerY: 5.2 };
+      : kind === 'player_house'
+        ? { playerX: 6.5, playerY: 8.1 }
+        : { playerX: 4.5, playerY: 5.2 };
 
   state.viewMode = 'interior';
   state.interior = {
@@ -269,26 +345,30 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
   switch (kind) {
     case 'player_house': {
       const hasCargo = state.town.rawMushrooms > 0 || state.town.registeredOrders > 0;
+      const appUnlocked = Boolean(getNodeById(state, POLLITO_NODE_ID)?.discovered);
       return {
         kind,
         title: 'Tu Casa',
-        subtitle: 'Centro de notas y reputación del emprendimiento',
+        subtitle: 'Tu cuarto, sala, cocina y cuarto cerrado de tus padres',
         floorColor: '#EADBC8',
         wallColor: '#6B4F3B',
-        cols: INTERIOR_COLS,
-        rows: INTERIOR_ROWS,
-        exitTiles: INTERIOR_EXIT_TILES,
+        cols: PLAYER_HOUSE_COLS,
+        rows: PLAYER_HOUSE_ROWS,
+        exitTiles: PLAYER_HOUSE_EXIT_TILES,
+        houseTileMap: PLAYER_HOUSE_MAP,
         stations: [
+          // --- TU CUARTO (arriba izquierda, 4×4 + umbral) ---
           {
-            id: 'desk',
-            label: 'Escritorio / Notas',
-            sublabel: hasCargo
-              ? `Empacar/vender (${state.town.rawMushrooms} crudos · ${state.town.registeredOrders} web) · Calor ${state.town.houseHeat}%`
-              : `Rep ${state.reputation.toFixed(1)}★ · Presupuesto $${state.budget}`,
-            col: 4,
-            row: 2,
-            action: 'inspect_desk',
-            accentColor: '#9A3412',
+            id: 'wall_map',
+            label: 'Mapa del Valle [M]',
+            sublabel: 'Abrir mapa de red',
+            col: 2,
+            row: 0,
+            width: 2,
+            height: 1,
+            action: 'open_map',
+            accentColor: '#2563EB',
+            propVisual: 'wall_map',
           },
           {
             id: 'prop_bed',
@@ -296,49 +376,72 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
             sublabel: 'Dormir (de noche)',
             col: 1,
             row: 1,
+            width: 1,
+            height: 2,
             action: 'sleep',
             accentColor: '#7C2D12',
             propVisual: 'bed',
-            subtitle: 'Tu Casa',
+            subtitle: 'Tu Cuarto',
             description:
-              'Cama sin tender: dormir ocho horas es un lujo incompatible con optimizar rutas de flujo máximo.',
+              'Cama de una plaza con cobija térmica: dormir ocho horas es un lujo incompatible con optimizar rutas de flujo máximo.',
           },
           {
-            id: 'prop_poster',
-            label: 'Mapa Pared',
-            sublabel: 'Notas del valle',
-            col: 6,
-            row: 1,
-            action: 'inspect_prop',
-            accentColor: '#B45309',
-            propVisual: 'poster',
-            subtitle: 'Tu Casa',
-            description:
-              'Un póster del Valle lleno de chinchetas rojas. Si viene visita, dices que es tu ruta de ciclomontañismo.',
+            id: 'desk',
+            label: appUnlocked ? 'Escritorio · Mi App' : 'Escritorio / Notas',
+            sublabel: appUnlocked
+              ? hasCargo
+                ? `Publicar/vender (${state.town.rawMushrooms} crudos · ${state.town.registeredOrders} web)`
+                : `Tienda activa · Rep ${state.reputation.toFixed(1)}★`
+              : 'Habla con Carlitos primero',
+            col: 3,
+            row: 2,
+            width: 2,
+            height: 1,
+            action: 'open_player_app',
+            accentColor: appUnlocked ? '#7C3AED' : '#9A3412',
           },
           {
-            id: 'prop_fridge',
-            label: 'Nevera',
-            sublabel: 'Provisiones',
-            col: 8,
+            id: 'prop_lamp_home',
+            label: 'Lámpara',
+            sublabel: 'Luz cálida',
+            col: 4,
             row: 1,
             action: 'inspect_prop',
-            accentColor: '#0F766E',
-            propVisual: 'fridge',
-            subtitle: 'Tu Casa',
+            accentColor: '#D97706',
+            propVisual: 'lamp',
+            subtitle: 'Tu Cuarto',
             description:
-              'Solo queda café recalentado, agua con gas y un frasco de Caquita etiquetado como "champiñón laminado".',
+              'Una lámpara de pie con pantalla de tela que mantiene tu cuarto acogedor hasta a las 3 a.m.',
           },
+          // --- CUARTO DE TUS PADRES (arriba derecha, inaccesible) ---
+          {
+            id: 'parents_door',
+            label: 'Cuarto de tus padres',
+            sublabel: 'Cerrado con llave',
+            col: 11,
+            row: 4,
+            width: 1,
+            height: 1,
+            action: 'locked_door',
+            accentColor: '#7F1D1D',
+            propVisual: 'locked_door',
+            subtitle: 'Cerrado con seguro',
+            description:
+              'Cuarto de tus padres: cerrado con doble pasador. Mejor no molestar ni dejar olor a sustrato cerca de esa puerta.',
+          },
+          // --- SALA, COMEDOR Y COCINA (más del doble que tu cuarto) ---
           {
             id: 'prop_bookshelf_home',
             label: 'Estantería',
-            sublabel: 'Apuntes',
-            col: 3,
+            sublabel: 'Libros y apuntes',
+            col: 6,
             row: 1,
+            width: 2,
+            height: 1,
             action: 'inspect_prop',
             accentColor: '#92400E',
             propVisual: 'bookshelf',
-            subtitle: 'Tu Casa',
+            subtitle: 'Sala Principal',
             description:
               'Libros de grafos, cuadernos con fórmulas de Dijkstra y una novela vieja de emprendimiento.',
           },
@@ -346,40 +449,87 @@ export function getInteriorRoomDef(kind: InteriorKind, state: GameState): Interi
             id: 'prop_sofa_home',
             label: 'Sofá',
             sublabel: 'Sala',
-            col: 1,
-            row: 4,
+            col: 2,
+            row: 7,
+            width: 3,
+            height: 1,
             action: 'inspect_prop',
             accentColor: '#B45309',
             propVisual: 'sofa',
-            subtitle: 'Tu Casa',
+            subtitle: 'Sala Principal',
             description:
-              'Un sofá cómodo junto a la alfombra. Ideal para pensar cómo evitar el corte mínimo sin dormir.',
+              'Sofá grande de tres puestos junto a la alfombra. Ideal para pensar cómo evitar el corte mínimo.',
+          },
+          {
+            id: 'prop_dining_table',
+            label: 'Comedor',
+            sublabel: 'Mesa familiar',
+            col: 6,
+            row: 6,
+            width: 2,
+            height: 1,
+            action: 'inspect_prop',
+            accentColor: '#8B5A2B',
+            propVisual: 'dining_table',
+            subtitle: 'Comedor',
+            description:
+              'La mesa de la familia. Aquí prometes que tu negocio online es "solo una página de tés artesanales".',
+          },
+          {
+            id: 'prop_kitchen_counter',
+            label: 'Cocina / Café',
+            sublabel: 'Barra principal',
+            col: 10,
+            row: 6,
+            width: 2,
+            height: 1,
+            action: 'inspect_prop',
+            accentColor: '#78350F',
+            propVisual: 'kitchen_counter',
+            subtitle: 'Cocina',
+            description:
+              'Mesón de cocina con cafetera encendida y frascos de especias totalmente inocentes.',
+          },
+          {
+            id: 'prop_fridge',
+            label: 'Nevera',
+            sublabel: 'Provisiones',
+            col: 12,
+            row: 6,
+            width: 1,
+            height: 2,
+            action: 'inspect_prop',
+            accentColor: '#0F766E',
+            propVisual: 'fridge',
+            subtitle: 'Cocina',
+            description:
+              'Solo queda café recalentado, agua con gas y un frasco de Caquita etiquetado como "champiñón laminado".',
           },
           {
             id: 'prop_plant_home',
             label: 'Planta',
             sublabel: 'Decoración',
-            col: 8,
-            row: 4,
+            col: 1,
+            row: 8,
             action: 'inspect_prop',
             accentColor: '#15803D',
             propVisual: 'plant',
-            subtitle: 'Tu Casa',
+            subtitle: 'Sala Principal',
             description:
-              'Una monstera bien cuidada. El único cultivo legal y oficialmente aceptado de esta sala.',
+              'Una monstera bien cuidada. El único cultivo legal y oficialmente aceptado de esta casa.',
           },
           {
-            id: 'prop_lamp_home',
-            label: 'Lámpara',
-            sublabel: 'Luz cálida',
-            col: 2,
-            row: 1,
+            id: 'prop_plant_hall',
+            label: 'Maceta',
+            sublabel: 'Pasillo',
+            col: 8,
+            row: 5,
             action: 'inspect_prop',
-            accentColor: '#D97706',
-            propVisual: 'lamp',
-            subtitle: 'Tu Casa',
+            accentColor: '#15803D',
+            propVisual: 'plant',
+            subtitle: 'Sala Principal',
             description:
-              'Una lámpara de pie con pantalla de tela que hace que el cuarto se sienta hogar hasta a las 3 a.m.',
+              'Un helecho cerca del pasillo que tapa el cable Ethernet que corre hacia tu cuarto.',
           },
         ],
       };
@@ -1033,9 +1183,11 @@ export function getNearbyInteriorStation(state: GameState): InteriorStation | nu
   let bestProp: { station: InteriorStation; dist: number } | null = null;
 
   for (const station of room.stations) {
-    const cx = station.col + 0.5;
-    const cy = station.row + 0.5;
-    const dist = Math.hypot(px - cx, py - cy);
+    const sw = station.width ?? 1;
+    const sh = station.height ?? 1;
+    const nearX = Math.max(station.col, Math.min(px, station.col + sw));
+    const nearY = Math.max(station.row, Math.min(py, station.row + sh));
+    const dist = Math.hypot(px - nearX, py - nearY);
     if (dist > maxDist) continue;
 
     if (station.action === 'inspect_prop') {
@@ -1075,6 +1227,8 @@ export function getNearbyInteriorStation(state: GameState): InteriorStation | nu
 export function interactInInterior(state: GameState): {
   handled: boolean;
   openCarlitosPc?: boolean;
+  openMap?: boolean;
+  openPlayerApp?: boolean;
   exited?: boolean;
 } {
   const interior = state.interior;
@@ -1103,6 +1257,44 @@ export function interactInInterior(state: GameState): {
       state.carlitosPcOpen = true;
       state.statusMessage = 'PC de Carlitos abierta.';
       return { handled: true, openCarlitosPc: true };
+
+    case 'open_map':
+      state.interior = null;
+      state.viewMode = 'network';
+      state.previousViewMode = 'network';
+      state.statusMessage = 'Mapa de Red abierto desde el mapa de tu cuarto.';
+      return { handled: true, openMap: true };
+
+    case 'open_player_app': {
+      const appUnlocked = Boolean(getNodeById(state, POLLITO_NODE_ID)?.discovered);
+      if (!appUnlocked) {
+        state.activeDialogue = {
+          npcId: 'inspect',
+          speaker: 'Tu Escritorio',
+          subtitle: 'App todavía sin montar',
+          spriteId: 'item_mushroom_raw',
+          text: 'Todavía no tienes acceso a la tienda. Primero visita a Carlitos en su casa para que te dé acceso y te cuente sobre Polla Joven.',
+          options: [{ id: 'close', label: 'Entendido [Esc]', action: 'close' }],
+        };
+        return { handled: true };
+      }
+      state.playerAppOpen = true;
+      state.statusMessage = 'Menú operativo de la app abierto desde tu escritorio.';
+      return { handled: true, openPlayerApp: true };
+    }
+
+    case 'locked_door':
+      state.activeDialogue = {
+        npcId: 'inspect',
+        speaker: station.label,
+        subtitle: station.subtitle ?? 'Cerrado con llave',
+        spriteId: 'item_mushroom_packed',
+        text:
+          station.description ??
+          'Está cerrado con llave. Mejor dejarlo así y concentrarse en tu cuarto.',
+        options: [{ id: 'close', label: 'Cerrar [Esc]', action: 'close' }],
+      };
+      return { handled: true };
 
     case 'dispatch_post':
       state.activeDialogue = buildNpcDialogue(state, 'police');

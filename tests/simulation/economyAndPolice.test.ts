@@ -133,17 +133,18 @@ describe('Fase 3: Peajes, liquidez de mercado y economía de casa', () => {
     expect(state.town.registeredOrders).toBe(4);
     expect(state.town.houseHeat).toBe(6);
 
-    // Venta directa desde el escritorio de Tu Casa
+    // Escritorio de Tu Casa: antes de hablar con Carlitos pide visitarlo; tras descubrir abre Mi App
     collectFromPollito(state);
     enterInterior(state, 'player_house');
-    state.interior!.playerX = 4.5;
-    state.interior!.playerY = 2.5;
+    state.interior!.playerX = 3.5;
+    state.interior!.playerY = 3.2;
     expect(interactInInterior(state).handled).toBe(true);
-    expect(state.activeDialogue?.options.some((o) => o.id === 'pack_publish')).toBe(true);
-    expect(state.activeDialogue?.options.some((o) => o.id === 'direct_sale')).toBe(true);
+    expect(state.activeDialogue?.speaker).toBe('Tu Escritorio');
+    applyDialogueOption(state, 'close');
 
+    // Venta directa desde casa usando la función operativa
     const budgetBefore = state.budget;
-    applyDialogueOption(state, 'direct_sale');
+    expect(sellOrPackFromHouse(state, 'direct_sale')).toBe(true);
     expect(state.budget).toBeGreaterThan(budgetBefore);
     expect(state.town.rawMushrooms).toBe(0);
     expect(state.town.registeredOrders).toBe(0);
@@ -151,13 +152,13 @@ describe('Fase 3: Peajes, liquidez de mercado y economía de casa', () => {
     expect(state.town.suspicion).toBe(12);
     exitInterior(state);
 
-    // Sin inventario en casa vuelve al modo inspección clásico
+    // Con la app desbloqueada (tras hablar con Carlitos), el escritorio abre la consola operativa
+    discoverPollitoFarm(state);
     enterInterior(state, 'player_house');
-    state.interior!.playerX = 4.5;
-    state.interior!.playerY = 2.5;
-    expect(interactInInterior(state).handled).toBe(true);
-    expect(state.activeDialogue?.options).toHaveLength(1);
-    expect(state.activeDialogue?.options[0].action).toBe('close');
+    state.interior!.playerX = 3.5;
+    state.interior!.playerY = 3.2;
+    expect(interactInInterior(state).openPlayerApp).toBe(true);
+    expect(state.playerAppOpen).toBe(true);
   });
 });
 

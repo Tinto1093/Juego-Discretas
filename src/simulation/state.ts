@@ -270,6 +270,9 @@ export interface GameState {
   carlitosPcOpen: boolean;
   graphModalOpen: boolean;
   characterMenuOpen: boolean;
+  playerAppOpen: boolean;
+  welcomeOpen: boolean;
+  welcomeSeen: boolean;
   titleMenuOpen: boolean;
   introOpen: boolean;
   introSeen: boolean;
@@ -374,6 +377,9 @@ export function createInitialGameState(): GameState {
     carlitosPcOpen: false,
     graphModalOpen: false,
     characterMenuOpen: false,
+    playerAppOpen: false,
+    welcomeOpen: true,
+    welcomeSeen: false,
     titleMenuOpen: true,
     introOpen: true,
     introSeen: false,
@@ -420,9 +426,9 @@ export function createInitialGameState(): GameState {
       kind: 'player_house',
       nodeId: null,
       returnView: 'town',
-      playerX: 4.5,
-      playerY: 4.2,
-      facing: 'down',
+      playerX: 2.5,
+      playerY: 3.8,
+      facing: 'up',
       walkPhase: 0,
       isMoving: false,
     },
