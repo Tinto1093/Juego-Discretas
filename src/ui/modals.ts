@@ -3,7 +3,7 @@ import { renderCharacterPortrait } from '../render/characterPortrait';
 import type { SpriteId, SpriteRegistry } from '../render/spriteRegistry';
 import { getActiveMission } from '../simulation/missions';
 import { computeCharacterMood } from '../simulation/characterMood';
-import { MILESTONES, getDayNumber } from '../simulation/constants';
+import { MILESTONES, POLLITO_NODE_ID, getDayNumber } from '../simulation/constants';
 import {
   getEffectiveEdgeCapacity,
   getNodeById,
@@ -624,7 +624,7 @@ export class ModalController {
         <div class="welcome-row"><kbd>WASD / Flechas</kbd><span>Moverte por tu casa, pueblo y finca</span></div>
         <div class="welcome-row"><kbd>E</kbd><span>Interactuar, hablar o usar muebles</span></div>
         <div class="welcome-row"><kbd>F</kbd><span>Menú de personaje e inventario</span></div>
-        <div class="welcome-row"><kbd>P / Esc</kbd><span>Pausar, cerrar menús o salir</span></div>
+        <div class="welcome-row"><kbd>P / Esc</kbd><span>Pausar o cerrar menús</span></div>
       </div>
       <div class="welcome-section">
         <h3>Cómo abrir los menús</h3>
@@ -1201,7 +1201,8 @@ export class ModalController {
       ['L', 'Árbol de Progresión'],
       ['E en la cama', 'Dormir (de 20:00 a 6:00)'],
       ['1–4 / 0, S', 'Herramientas en Red'],
-      ['Esc', 'Cerrar menú / Salir de interior'],
+      ['Space + arrastrar', 'Mover cámara en Red'],
+      ['Esc', 'Cerrar menú / Deseleccionar / Pausar'],
     ];
     for (const [key, desc] of bindings) {
       const row = document.createElement('div');
@@ -1577,8 +1578,15 @@ export class ModalController {
       ...LOGISTICS_BRANCH_META,
     };
     const unlockedSet = new Set([...state.unlockedWebNodes, ...state.unlockedLogisticsNodes]);
-    const canUnlock = (nodeId: string): DagUnlockCheck =>
-      isWebNode(nodeId)
+    const canUnlock = (nodeId: string): DagUnlockCheck => {
+      if (nodeId === 'prov_pollito' && !getNodeById(state, POLLITO_NODE_ID)?.discovered) {
+        return {
+          ok: false,
+          missingPrerequisites: [],
+          reason: 'Habla primero con Carlitos para descubrir la finca.',
+        };
+      }
+      return isWebNode(nodeId)
         ? canUnlockWebNode(state.unlockedWebNodes, nodeId, state.budget)
         : canUnlockLogisticsNode(
             state.unlockedLogisticsNodes,
@@ -1586,6 +1594,7 @@ export class ModalController {
             state.budget,
             state.milestoneIndex,
           );
+    };
     const unlockNode = (nodeId: string): void => {
       if (isWebNode(nodeId)) {
         unlockWebUpgrade(state, nodeId);
@@ -1704,10 +1713,11 @@ export class ModalController {
       const isUnlocked = unlockedSet.has(node.id);
       const check = canUnlock(node.id);
 
+      const pollitoDiscovered = Boolean(getNodeById(state, POLLITO_NODE_ID)?.discovered);
       const prereqText =
         node.prerequisites.length === 0
           ? node.id === 'prov_pollito'
-            ? '✓ Descubrimiento NPC (Carlitos)'
+            ? `${pollitoDiscovered ? '✓' : '🔒'} Descubrimiento NPC (Carlitos)`
             : '✓ Nodo raíz de columna'
           : node.prerequisites
               .map((pid) => {
@@ -1748,7 +1758,34 @@ export class ModalController {
       positionTooltip(anchorEl.getBoundingClientRect());
     };
 
-    // 3. Una columna vertical por rama (4 columnas separadas)
+    // 3. Una columna vertical por rama (5 columnas separadas)
+    let tooltipArmed = false;
+    this.pcDialog.addEventListener(
+      'pointermove',
+      () => {
+        tooltipArmed = true;
+      },
+      { once: true },
+    );
+    const nodeButtonsById = new Map<string, HTMLButtonElement>();
+    const terminalSlot = document.createElement('div');
+
+    const renderBottomTerminal = (activeNodeId: string): void => {
+      const selectedNode = nodes.find((n) => n.id === activeNodeId) ?? nodes[0];
+      terminalSlot.innerHTML = '';
+      terminalSlot.appendChild(
+        this.createHackerTerminalBar(
+          state,
+          isWebNode(selectedNode.id),
+          selectedNode,
+          unlockedSet,
+          nodes.length,
+          canUnlock(selectedNode.id),
+          () => unlockNode(selectedNode.id),
+        ),
+      );
+    };
+
     const columnsGrid = document.createElement('div');
     columnsGrid.className = 'hacker-columns-grid';
 
@@ -1825,16 +1862,24 @@ export class ModalController {
           nodeBtn.appendChild(crossBadge);
         }
 
-        nodeBtn.onmouseenter = () => showLeafTooltip(node, nodeBtn);
+        nodeBtn.onmouseenter = () => {
+          if (tooltipArmed) showLeafTooltip(node, nodeBtn);
+        };
         nodeBtn.onmouseleave = () => {
           tooltip.hidden = true;
         };
 
         nodeBtn.onclick = () => {
           nodeBtn.blur();
-          this.selectedWebNodeId = node.id;
-          this.selectedLogisticsNodeId = node.id;
-          this.update(state);
+          if (isWebNode(node.id)) {
+            this.selectedWebNodeId = node.id;
+          } else {
+            this.selectedLogisticsNodeId = node.id;
+          }
+          for (const [id, btn] of nodeButtonsById) {
+            btn.classList.toggle('selected', id === node.id);
+          }
+          renderBottomTerminal(node.id);
         };
 
         nodeBtn.ondblclick = () => {
@@ -1843,6 +1888,7 @@ export class ModalController {
           }
         };
 
+        nodeButtonsById.set(node.id, nodeBtn);
         treeStage.appendChild(nodeBtn);
       }
 
@@ -1903,18 +1949,8 @@ export class ModalController {
     }
 
     // 4. Barra / Terminal Inferior Compacta
-    const selectedNode = nodes.find((n) => n.id === selectedId) ?? nodes[0];
-    this.pcDialog.appendChild(
-      this.createHackerTerminalBar(
-        state,
-        isWeb,
-        selectedNode,
-        unlockedSet,
-        nodes.length,
-        canUnlock(selectedNode.id),
-        () => unlockNode(selectedNode.id),
-      ),
-    );
+    renderBottomTerminal(selectedId);
+    this.pcDialog.appendChild(terminalSlot);
   }
 
   private buildColumnTreeSvg(

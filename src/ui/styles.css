@@ -1,3 +1,10 @@
+@font-face {
+  font-family: 'Pixelify Sans';
+  src: url('/fonts/PixelifySans.ttf') format('truetype');
+  font-weight: 400 700;
+  font-display: swap;
+}
+
 :root {
   --bg-paper: #F5F2EB;
   --parchment: #FFF4D6;
@@ -166,6 +173,32 @@ table {
   font-variant-numeric: tabular-nums;
 }
 
+.kpi.kpi-hidden {
+  display: none;
+}
+
+@keyframes kpiReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.95);
+    border-color: var(--gold-bright);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(0) scale(1.03);
+    border-color: var(--gold-bright);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    border-color: #140B06;
+  }
+}
+
+.kpi.kpi-reveal {
+  animation: kpiReveal 0.45s ease-out;
+}
+
 .kpi-value.ok {
   color: #6EE7B7;
 }
@@ -326,6 +359,21 @@ table {
     inset 2px 2px 0 #FFFDF7,
     inset -2px -2px 0 #C4A97E,
     0 3px 0 rgba(20, 11, 6, 0.35);
+}
+
+.hud-pause-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hud-pause-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 .debug-bar {
@@ -2975,4 +3023,103 @@ body.title-screen-active #hud-root > :not(.title-menu-overlay) {
   .player-app-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* Barra de inventario rápido (Hotbar en pueblo e interiores) */
+.hud-hotbar {
+  pointer-events: auto;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-hotbar-label {
+  background: rgba(20, 11, 6, 0.88);
+  border: 1.5px solid var(--wood-light);
+  color: #FFF4D6;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 0 rgba(14, 9, 6, 0.4);
+}
+
+.hud-hotbar-slots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  background: var(--wood-frame);
+  border: 3px solid #140B06;
+  box-shadow:
+    inset 2px 2px 0 #5C402C,
+    inset -2px -2px 0 #140B06,
+    0 4px 0 rgba(0, 0, 0, 0.4);
+}
+
+.hud-hotbar-slot {
+  position: relative;
+  appearance: none;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #231710;
+  border: 2px solid #5C402C;
+  box-shadow: inset 1px 1px 0 #140B06;
+  cursor: pointer;
+}
+
+.hud-hotbar-slot:hover {
+  border-color: var(--gold);
+  background: #2D1D14;
+}
+
+.hud-hotbar-slot.selected {
+  border-color: var(--gold-bright);
+  background: #382519;
+  box-shadow:
+    inset 0 0 0 1px var(--gold-bright),
+    0 0 8px rgba(251, 191, 36, 0.35);
+}
+
+.hud-hotbar-slot.empty {
+  opacity: 0.72;
+}
+
+.hud-hotbar-icon {
+  width: 28px;
+  height: 28px;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.hud-hotbar-key {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  color: #D6C3A5;
+  text-shadow: 1px 1px 0 #140B06;
+}
+
+.hud-hotbar-qty {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  color: #FFF4D6;
+  text-shadow:
+    -1px -1px 0 #140B06,
+    1px -1px 0 #140B06,
+    -1px 1px 0 #140B06,
+    1px 1px 0 #140B06;
+  font-variant-numeric: tabular-nums;
 }

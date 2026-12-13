@@ -1,6 +1,15 @@
 // Camión de correo y cartas de los buzones (lógica pura del render del pueblo).
 import { describe, expect, it } from 'vitest';
 import { getMailboxLetters, getMailTruckPose, MAILMAN_VISIT_SEC } from '../../src/render/townRenderer';
+import { CYCLES_PER_DAY } from '../../src/simulation/constants';
+import {
+  collectFromPollito,
+  discoverPollitoFarm,
+  dispatchFromMailbox,
+  registerOrderWithCarlitos,
+  unlockLogisticsUpgrade,
+} from '../../src/simulation/engine';
+import { createInitialGameState, pushNews } from '../../src/simulation/state';
 
 describe('Camión de correo y cartero', () => {
   const ts = 48;
@@ -23,5 +32,33 @@ describe('Camión de correo y cartero', () => {
         expect(n).toBeLessThanOrEqual(3);
       }
     }
+  });
+
+  it('bloquea prov_pollito en Progresión [L] antes de hablar con Carlitos y solo aplica +3 de revisión de camión de día', () => {
+    const state = createInitialGameState();
+    expect(unlockLogisticsUpgrade(state, 'prov_pollito')).toBe(false);
+    expect(state.tutorialStep).toBe('talk_carlitos');
+
+    discoverPollitoFarm(state);
+    expect(state.tutorialStep).toBe('visit_pollito');
+
+    pushNews(state, 'truck_inspection', 'Revisión postal', 'Revisan paquetes del camión.');
+
+    // De noche (21:00 -> cycleCount = 15/24 * CYCLES_PER_DAY): sin +3 extra por revisión del camión
+    state.cycleCount = Math.floor((15 / 24) * CYCLES_PER_DAY);
+    collectFromPollito(state);
+    registerOrderWithCarlitos(state);
+    dispatchFromMailbox(state, 'mb_plaza');
+    const nightSuspicion = state.town.suspicion;
+
+    // De día (06:00 -> cycleCount = 0): suma +3 extra por revisión del camión
+    state.cycleCount = 0;
+    state.town.suspicion = 0;
+    state.town.mailboxes.forEach((m) => (m.heat = 0));
+    state.town.lastMailboxId = null;
+    collectFromPollito(state);
+    registerOrderWithCarlitos(state);
+    dispatchFromMailbox(state, 'mb_plaza');
+    expect(state.town.suspicion).toBe(nightSuspicion + 3);
   });
 });

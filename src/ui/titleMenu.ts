@@ -299,6 +299,8 @@ export class TitleMenuController {
         ['F', 'Menú de personaje e inventario'],
         ['L', 'Árbol de Progresión (Web y Logística)'],
         ['G', 'Panel matemático de Grafos'],
+        ['1–4 / 0, S', 'Herramientas en Mapa de Red'],
+        ['Space + arrastrar', 'Mover cámara en Mapa de Red'],
         ['Alt (mantener)', 'Ver δ(s,t), flujo y corte mínimo'],
         ['P / Esc', 'Pausar o cerrar modales'],
       ];

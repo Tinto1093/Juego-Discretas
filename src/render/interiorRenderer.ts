@@ -289,7 +289,7 @@ export class InteriorRenderer {
       ctx.fillStyle = '#FEF3C7';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('SALIDA [Esc]', avgCol * ts, avgRow * ts + 1);
+      ctx.fillText('SALIDA [E]', avgCol * ts, avgRow * ts + 1);
       ctx.restore();
     }
 

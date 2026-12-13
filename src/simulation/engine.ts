@@ -1068,6 +1068,12 @@ export function unlockWebUpgrade(state: GameState, nodeId: string): ActionValida
 }
 
 export function unlockLogisticsUpgrade(state: GameState, nodeId: string): boolean {
+  if (nodeId === 'prov_pollito' && !getNodeById(state, POLLITO_NODE_ID)?.discovered) {
+    state.statusMessage =
+      'Habla primero con Carlitos en su casa para descubrir la Finca de Polla Joven.';
+    return false;
+  }
+
   const check = canUnlockLogisticsNode(
     state.unlockedLogisticsNodes,
     nodeId,
@@ -1246,17 +1252,17 @@ export function upgradeEdge(
   );
   if (nextKind === 'road' && !effects.unlockRoad) {
     state.statusMessage =
-      'Desbloquea "Carreteras Asfaltadas" en el Árbol de Logística [L] para mejorar a Carretera.';
+      'Desbloquea "Carreteras Asfaltadas" en Progresión [L] para mejorar a Carretera.';
     return false;
   }
   if (nextKind === 'bridge' && !effects.unlockBridge) {
     state.statusMessage =
-      'Desbloquea "Ingeniería de Puentes" en el Árbol de Logística [L] para mejorar a Puente.';
+      'Desbloquea "Ingeniería de Puentes" en Progresión [L] para mejorar a Puente.';
     return false;
   }
   if (nextKind === 'drone' && !effects.unlockDrone) {
     state.statusMessage =
-      'Desbloquea "Corredores Aéreos" en el Árbol de Logística [L] para mejorar a Dron.';
+      'Desbloquea "Corredores Aéreos" en Progresión [L] para mejorar a Dron.';
     return false;
   }
 
@@ -1512,8 +1518,9 @@ export function dispatchFromMailbox(
     }
   }
   state.town.lastMailboxId = mb.id;
-  // shortcut: la revisión del camión solo suma sospecha fija; si se quiere, que dependa de la hora del camión.
-  if (state.news.some((n) => n.id === 'truck_inspection')) {
+  // La revisión del camión postal solo añade +3 de sospecha durante el horario diurno de reparto.
+  const currentHour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
+  if (state.news.some((n) => n.id === 'truck_inspection') && !isNightHour(currentHour)) {
     state.town.suspicion = clamp(state.town.suspicion + 3, 0, 100);
   }
 
@@ -1868,10 +1875,10 @@ export function advanceSimulation(state: GameState, dtSeconds: number): boolean 
           state,
           `milestone_${state.milestoneIndex}`,
           `El imperio crece: ${nextMilestone.name}`,
-          `La demanda sube a ${nextMilestone.demand} uds/ciclo.${newProviders ? ' Hay proveedores nuevos en Logística [L].' : ''}`,
+          `La demanda sube a ${nextMilestone.demand} uds/ciclo.${newProviders ? ' Hay proveedores nuevos en Progresión [L].' : ''}`,
         );
         state.statusMessage = newProviders
-          ? `¡${nextMilestone.name} desbloqueado! Hay proveedores nuevos para contratar en Logística [L] › Proveedores.`
+          ? `¡${nextMilestone.name} desbloqueado! Hay proveedores nuevos para contratar en Progresión [L] › Proveedores.`
           : `¡${nextMilestone.name} desbloqueado! Nueva meta: ${nextMilestone.demand} uds/ciclo.`;
       } else {
         state.milestoneCompleted = true;

@@ -36,7 +36,6 @@ import {
 } from './simulation/engine';
 import {
   enterNodeEnvironment,
-  exitInterior,
   getNearbyInteriorStation,
   interactInInterior,
   moveInteriorPlayer,
@@ -311,7 +310,7 @@ hud = new HudController(hudRoot, {
     syncUi();
   },
   onFitView: () => fitCamera(),
-});
+}, sprites);
 
 modals = new ModalController(hudRoot, sprites, {
   onStateChanged: () => {
@@ -710,16 +709,23 @@ window.addEventListener('keydown', (e) => {
       syncUi();
       return;
     }
-    if (state.viewMode === 'interior') {
-      exitInterior(state);
+    if (
+      state.viewMode === 'network' &&
+      (state.selectedEdgeStartNodeId || state.selectedNodeId || selectedEdgeId || state.altLocked)
+    ) {
+      state.selectedEdgeStartNodeId = null;
+      state.selectedNodeId = null;
+      selectedEdgeId = null;
+      state.altLocked = false;
       syncUi();
       return;
     }
-    state.selectedEdgeStartNodeId = null;
-    state.selectedNodeId = null;
-    selectedEdgeId = null;
-    state.altLocked = false;
-    syncUi();
+    if (!e.repeat) {
+      e.preventDefault();
+      state.paused = true;
+      clearHeldInputs();
+      syncUi();
+    }
     return;
   }
 
@@ -828,6 +834,10 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (state.viewMode !== 'network') {
+    if (!e.repeat && e.key >= '1' && e.key <= '6') {
+      hud.selectHotbarSlot(Number(e.key) - 1);
+      syncUi();
+    }
     return;
   }
 
@@ -885,6 +895,8 @@ syncUi();
 let lastTime = performance.now();
 let elapsedSec = 0;
 let lastNearbyKey = '';
+let moveSaveAccum = 0;
+let wasMovingPrevFrame = false;
 
 function getMovementVector(): { dx: number; dy: number } {
   let dx = 0;
@@ -912,6 +924,7 @@ function frame(now: number): void {
         lastNearbyKey = '';
         switchView('network');
         fitCamera();
+        saveGameState(state);
       } else {
         let policeUpdatedHud = false;
         if (!state.paused) {
@@ -931,6 +944,7 @@ function frame(now: number): void {
       const moveRes = moveInteriorPlayer(state, dx, dy, dt);
       if (moveRes.exited) {
         lastNearbyKey = '';
+        saveGameState(state);
         syncUi();
       } else {
         const stationId = getNearbyInteriorStation(state)?.id ?? '';
@@ -943,6 +957,21 @@ function frame(now: number): void {
     } else if (lastNearbyKey !== 'network') {
       lastNearbyKey = 'network';
     }
+
+    const movingNow =
+      (state.viewMode === 'town' && state.town.isMoving) ||
+      (state.viewMode === 'interior' && Boolean(state.interior?.isMoving));
+    if (movingNow) {
+      moveSaveAccum += dt;
+      if (moveSaveAccum >= 1.5) {
+        moveSaveAccum = 0;
+        saveGameState(state);
+      }
+    } else if (wasMovingPrevFrame) {
+      moveSaveAccum = 0;
+      saveGameState(state);
+    }
+    wasMovingPrevFrame = movingNow;
   }
 
   if (state.titleMenuOpen) {

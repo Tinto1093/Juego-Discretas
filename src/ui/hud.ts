@@ -1,7 +1,9 @@
 import { TERRAIN_WEIGHTS, type EdgeId, type EdgeKind, type NodeId, type TerrainType } from '../core/graph';
 import type { HoverState } from '../render/renderer';
+import { SpriteRegistry, type SpriteId } from '../render/spriteRegistry';
 import {
   EDGE_SPECS,
+  INITIAL_BUDGET,
   MAX_NODE_UPGRADE_LEVEL,
   NODE_CAPACITY_UPGRADE_BASE_COST,
   NODE_QUALITY_UPGRADE_BASE_COST,
@@ -54,6 +56,41 @@ interface ToolDef {
   iconSvg: string;
 }
 
+const PAUSE_ICON_SVG = `<svg class="hud-pause-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" fill="currentColor"/><rect x="9.5" y="2" width="3.5" height="12" fill="currentColor"/></svg>`;
+const PLAY_ICON_SVG = `<svg class="hud-pause-icon" viewBox="0 0 16 16" aria-hidden="true"><polygon points="4,2 14,8 4,14" fill="currentColor"/></svg>`;
+
+export interface VisibleHudKpis {
+  day: boolean;
+  budget: boolean;
+  reputation: boolean;
+  suspicion: boolean;
+}
+
+/** Determina qué KPIs del HUD deben mostrarse según el avance del jugador. */
+export function getVisibleHudKpis(state: GameState): VisibleHudKpis {
+  return {
+    day: true,
+    budget:
+      state.tutorialStep !== 'talk_carlitos' ||
+      state.budget !== INITIAL_BUDGET ||
+      state.town.rawMushrooms > 0 ||
+      state.totalRevenue > 0 ||
+      state.unlockedWebNodes.length > 0 ||
+      state.unlockedLogisticsNodes.length > 0,
+    reputation:
+      state.town.registeredOrders > 0 ||
+      state.town.manualDispatches > 0 ||
+      state.reviews.length > 0 ||
+      state.totalDelivered > 0 ||
+      Math.abs(state.reputation - 2.0) > 0.001,
+    suspicion:
+      state.town.suspicion > 0 ||
+      state.town.manualDispatches > 0 ||
+      state.town.houseHeat > 0 ||
+      state.news.length > 0,
+  };
+}
+
 const TOOL_ICONS = {
   dryer: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 7h12v7H2V7zm2 2v3h8V9H4zM5 2h2v3H5V2zm4 0h2v3H9V2z"/></svg>`,
   packer: `<svg class="tool-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 4l6-2 6 2v8l-6 2-6-2V4zm2 1.2v5.4l3.5 1.2V6.4L4 5.2zm8 0L8.5 6.4v5.4L12 10.6V5.2z"/></svg>`,
@@ -69,7 +106,7 @@ const TOOLS: ToolDef[] = [
   { id: 'dryer', key: '1', label: '+ Secadero', cost: `$${NODE_SPECS.dryer.cost}`, group: 'build', iconSvg: TOOL_ICONS.dryer },
   { id: 'packer', key: '2', label: '+ Empaque', cost: `$${NODE_SPECS.packer.cost}`, group: 'build', iconSvg: TOOL_ICONS.packer },
   { id: 'trail', key: '3', label: '+ Trazar Ruta', group: 'build', iconSvg: TOOL_ICONS.trail },
-  { id: 'select', label: 'Mover [S]', group: 'edit', iconSvg: TOOL_ICONS.select },
+  { id: 'select', key: 'S', label: 'Mover', group: 'edit', iconSvg: TOOL_ICONS.select },
   { id: 'delete', key: '4', label: 'Borrar', group: 'edit', iconSvg: TOOL_ICONS.delete },
 ];
 
@@ -125,11 +162,18 @@ const NETWORK_ERROR_PREFIXES = [
 export class HudController {
   private readonly root: HTMLElement;
   private readonly callbacks: HudCallbacks;
+  private readonly sprites?: SpriteRegistry;
 
+  private kpiCardBudget!: HTMLElement;
+  private kpiCardReputation!: HTMLElement;
+  private kpiCardSuspicion!: HTMLElement;
   private kpiBudget!: HTMLElement;
   private kpiReputation!: HTMLElement;
   private kpiSuspicion!: HTMLElement;
   private kpiDay!: HTMLElement;
+  private kpiVisibilityInitialized = false;
+  private revealedKpis = new Set<'budget' | 'reputation' | 'suspicion'>();
+  private lastPausedState: boolean | null = null;
 
   private missionTitleEl!: HTMLElement;
   private missionDescEl!: HTMLElement;
@@ -150,6 +194,11 @@ export class HudController {
 
   private networkFeedbackEl!: HTMLElement;
   private toolbarEl!: HTMLElement;
+  private hotbarEl!: HTMLElement;
+  private hotbarLabelEl!: HTMLElement;
+  private hotbarSlotsEl!: HTMLElement;
+  private selectedHotbarSlot = 0;
+  private lastHotbarSig = '';
   private buildPanelEl!: HTMLElement;
   private altLegend!: HTMLElement;
   private inspectorEl!: HTMLElement;
@@ -157,9 +206,10 @@ export class HudController {
   private toolButtons = new Map<ToolMode, HTMLButtonElement>();
   private lastInspectorSig = '';
 
-  constructor(root: HTMLElement, callbacks: HudCallbacks) {
+  constructor(root: HTMLElement, callbacks: HudCallbacks, sprites?: SpriteRegistry) {
     this.root = root;
     this.callbacks = callbacks;
+    this.sprites = sprites;
     this.buildDom();
   }
 
@@ -179,10 +229,10 @@ export class HudController {
     const kpis = document.createElement('div');
     kpis.className = 'hud-kpis';
     kpis.innerHTML = `
-      <div class="kpi"><span class="kpi-label">Dinero</span><span class="kpi-value" id="kpi-budget">$0</span></div>
-      <div class="kpi"><span class="kpi-label">Reputación</span><span class="kpi-value" id="kpi-reputation">2.0★</span></div>
-      <div class="kpi"><span class="kpi-label">Sospecha</span><span class="kpi-value" id="kpi-suspicion">0%</span></div>
-      <div class="kpi"><span class="kpi-label">Jornada</span><span class="kpi-value" id="kpi-day">Día 1</span></div>
+      <div class="kpi" id="kpi-card-day"><span class="kpi-label">Jornada</span><span class="kpi-value" id="kpi-day">Día 1</span></div>
+      <div class="kpi kpi-hidden" id="kpi-card-budget"><span class="kpi-label">Dinero</span><span class="kpi-value" id="kpi-budget">$0</span></div>
+      <div class="kpi kpi-hidden" id="kpi-card-reputation"><span class="kpi-label">Reputación</span><span class="kpi-value" id="kpi-reputation">2.0★</span></div>
+      <div class="kpi kpi-hidden" id="kpi-card-suspicion"><span class="kpi-label">Sospecha</span><span class="kpi-value" id="kpi-suspicion">0%</span></div>
     `;
 
     topLeftRow.append(kpis);
@@ -212,8 +262,10 @@ export class HudController {
 
     this.pauseBtn = document.createElement('button');
     this.pauseBtn.type = 'button';
-    this.pauseBtn.className = 'btn hud-top-btn';
-    this.pauseBtn.textContent = 'Pausa';
+    this.pauseBtn.className = 'btn hud-top-btn hud-pause-btn';
+    this.pauseBtn.innerHTML = PAUSE_ICON_SVG;
+    this.pauseBtn.title = 'Pausa [Esc / P]';
+    this.pauseBtn.setAttribute('aria-label', 'Pausa');
     this.pauseBtn.onclick = () => {
       this.pauseBtn.blur();
       this.callbacks.onTogglePause();
@@ -239,7 +291,7 @@ export class HudController {
       if (this.lastState) this.toggleNewsDropdown(this.lastState);
     };
 
-    topControls.append(this.bellBtn, this.pauseBtn, this.menuBtn);
+    topControls.append(this.bellBtn, this.menuBtn, this.pauseBtn);
 
     this.debugBarEl = document.createElement('div');
     this.debugBarEl.className = 'debug-bar';
@@ -330,8 +382,8 @@ export class HudController {
     this.logisticsBtn = document.createElement('button');
     this.logisticsBtn.type = 'button';
     this.logisticsBtn.className = 'tool-btn tool-btn-compact tool-btn-logistics';
-    this.logisticsBtn.title = 'Abrir Árbol de Logística [L]';
-    this.logisticsBtn.innerHTML = `${TOOL_ICONS.logistics}<span>Logística [L]</span>`;
+    this.logisticsBtn.title = 'Abrir Árbol de Progresión [L]';
+    this.logisticsBtn.innerHTML = `${TOOL_ICONS.logistics}<span>Progresión [L]</span>`;
     this.logisticsBtn.onclick = () => {
       this.logisticsBtn.blur();
       this.callbacks.onOpenLogisticsTree();
@@ -347,25 +399,25 @@ export class HudController {
       this.callbacks.onFitView();
     };
 
-    const toolbarMenuBtn = document.createElement('button');
-    toolbarMenuBtn.type = 'button';
-    toolbarMenuBtn.className = 'tool-btn tool-btn-compact';
-    toolbarMenuBtn.title = 'Abrir menú de personaje [F]';
-    toolbarMenuBtn.innerHTML = `${TOOL_ICONS.menu}<span class="tool-key">F</span><span>Menú</span>`;
-    toolbarMenuBtn.onclick = () => {
-      toolbarMenuBtn.blur();
-      this.callbacks.onOpenCharacterMenu();
-    };
-
-    utilGroup.append(this.logisticsBtn, fitBtn, toolbarMenuBtn);
+    utilGroup.append(this.logisticsBtn, fitBtn);
     // Construcción y edición: panel vertical a la derecha; abajo solo quedan las utilidades del mapa.
     this.buildPanelEl = document.createElement('div');
     this.buildPanelEl.className = 'hud-build-panel';
     this.buildPanelEl.append(buildGroup, editGroup);
     this.toolbarEl.append(utilGroup);
 
+    this.hotbarEl = document.createElement('div');
+    this.hotbarEl.className = 'hud-hotbar';
+    this.hotbarEl.setAttribute('role', 'toolbar');
+    this.hotbarEl.setAttribute('aria-label', 'Barra de inventario');
+    this.hotbarLabelEl = document.createElement('div');
+    this.hotbarLabelEl.className = 'hud-hotbar-label';
+    this.hotbarSlotsEl = document.createElement('div');
+    this.hotbarSlotsEl.className = 'hud-hotbar-slots';
+    this.hotbarEl.append(this.hotbarLabelEl, this.hotbarSlotsEl);
+
     // La ficha de la casilla va abajo al centro, encima de la barra.
-    bottom.append(this.tileTooltipEl, this.networkFeedbackEl, this.toolbarEl);
+    bottom.append(this.tileTooltipEl, this.networkFeedbackEl, this.toolbarEl, this.hotbarEl);
 
     this.altLegend = document.createElement('div');
     this.altLegend.className = 'alt-legend';
@@ -381,10 +433,21 @@ export class HudController {
 
     this.root.append(topRow, this.altLegend, this.inspectorEl, this.buildPanelEl, bottom, this.paperEl);
 
+    this.kpiCardBudget = kpis.querySelector('#kpi-card-budget')!;
+    this.kpiCardReputation = kpis.querySelector('#kpi-card-reputation')!;
+    this.kpiCardSuspicion = kpis.querySelector('#kpi-card-suspicion')!;
     this.kpiBudget = kpis.querySelector('#kpi-budget')!;
     this.kpiReputation = kpis.querySelector('#kpi-reputation')!;
     this.kpiSuspicion = kpis.querySelector('#kpi-suspicion')!;
     this.kpiDay = kpis.querySelector('#kpi-day')!;
+  }
+
+  selectHotbarSlot(index: number): void {
+    const clamped = Math.max(0, Math.min(5, index));
+    if (this.selectedHotbarSlot !== clamped) {
+      this.selectedHotbarSlot = clamped;
+      this.lastHotbarSig = '';
+    }
   }
 
   update(
@@ -421,15 +484,26 @@ export class HudController {
     this.missionDescEl.textContent = mission.description;
     this.missionsBoxEl.classList.toggle('completed', mission.completed);
 
+    const vis = getVisibleHudKpis(state);
+    this.syncKpiVisibility('budget', this.kpiCardBudget, vis.budget);
+    this.syncKpiVisibility('reputation', this.kpiCardReputation, vis.reputation);
+    this.syncKpiVisibility('suspicion', this.kpiCardSuspicion, vis.suspicion);
+    this.kpiVisibilityInitialized = true;
+
     const isNetwork = state.viewMode === 'network';
 
-    const nextPauseText = state.paused ? 'Reanudar' : 'Pausa';
-    if (this.pauseBtn.textContent !== nextPauseText) {
-      this.pauseBtn.textContent = nextPauseText;
+    if (this.lastPausedState !== state.paused) {
+      this.lastPausedState = state.paused;
+      this.pauseBtn.innerHTML = state.paused ? PLAY_ICON_SVG : PAUSE_ICON_SVG;
+      const label = state.paused ? 'Reanudar [Esc / P]' : 'Pausa [Esc / P]';
+      this.pauseBtn.title = label;
+      this.pauseBtn.setAttribute('aria-label', state.paused ? 'Reanudar' : 'Pausa');
     }
     this.pauseBtn.classList.toggle('active', state.paused);
     this.menuBtn.classList.toggle('active', state.characterMenuOpen);
     this.debugBarEl.classList.toggle('visible', state.debugMode);
+
+    this.renderHotbar(state);
 
     const altActive = isNetwork && (state.altHeld || state.altLocked);
     this.altLegend.classList.toggle('visible', altActive);
@@ -786,7 +860,7 @@ export class HudController {
       upgBtn.disabled = !unlocked || state.budget < upgCost;
       upgBtn.textContent = unlocked
         ? `Mejorar a ${nextLabel} ($${upgCost})`
-        : `🔒 ${nextLabel} (Árbol Logística [L])`;
+        : `🔒 ${nextLabel} (Progresión [L])`;
       upgBtn.onclick = () => {
         upgBtn.blur();
         this.callbacks.onUpgradeEdge(edge.id, nextKind);
@@ -925,5 +999,127 @@ export class HudController {
     }
     const isError = NETWORK_ERROR_PREFIXES.some((prefix) => msg.startsWith(prefix));
     return { text: isError ? msg : `${msg}${tollSuffix}`, isError };
+  }
+
+  private syncKpiVisibility(
+    key: 'budget' | 'reputation' | 'suspicion',
+    card: HTMLElement,
+    visible: boolean,
+  ): void {
+    card.classList.toggle('kpi-hidden', !visible);
+    if (!visible) {
+      this.revealedKpis.delete(key);
+      card.classList.remove('kpi-reveal');
+      return;
+    }
+    if (this.kpiVisibilityInitialized && !this.revealedKpis.has(key)) {
+      this.revealedKpis.add(key);
+      card.classList.remove('kpi-reveal');
+      // Reiniciar animación en transición de oculto a visible.
+      void card.offsetWidth;
+      card.classList.add('kpi-reveal');
+    } else if (!this.kpiVisibilityInitialized) {
+      this.revealedKpis.add(key);
+    }
+  }
+
+  private renderHotbar(state: GameState): void {
+    const showHotbar = state.viewMode === 'town' || state.viewMode === 'interior';
+    this.hotbarEl.style.display = showHotbar ? 'flex' : 'none';
+    if (!showHotbar) return;
+
+    const dryers = state.nodes.filter((n) => n.kind === 'dryer').length;
+    const packers = state.nodes.filter((n) => n.kind === 'packer').length;
+    const sig = [
+      this.selectedHotbarSlot,
+      state.town.rawMushrooms,
+      state.town.rawQuality,
+      state.town.registeredOrders,
+      state.town.registeredQuality,
+      dryers,
+      packers,
+    ].join('|');
+
+    if (sig === this.lastHotbarSig) return;
+    this.lastHotbarSig = sig;
+
+    const slots: Array<{ sprite: SpriteId; name: string; qty: number; note: string } | null> = [
+      {
+        sprite: 'item_mushroom_raw',
+        name: 'Hongos crudos',
+        qty: state.town.rawMushrooms,
+        note: state.town.rawMushrooms > 0 ? `${state.town.rawQuality}% cal.` : 'Recoge en Polla Joven',
+      },
+      {
+        sprite: 'item_mushroom_packed',
+        name: 'Paquetes',
+        qty: state.town.registeredOrders,
+        note: state.town.registeredOrders > 0 ? `${state.town.registeredQuality}% cal.` : 'Empaca en tu escritorio',
+      },
+      {
+        sprite: 'node_dryer',
+        name: 'Secaderos',
+        qty: dryers,
+        note: 'Instalados en red',
+      },
+      {
+        sprite: 'node_packer',
+        name: 'Empaques',
+        qty: packers,
+        note: 'Instalados en red',
+      },
+      null,
+      null,
+    ];
+
+    const selectedItem = slots[this.selectedHotbarSlot];
+    this.hotbarLabelEl.textContent = selectedItem
+      ? `${selectedItem.name} (${selectedItem.qty}) · ${selectedItem.note}`
+      : 'Ranura vacía · Pulsa [F] para Inventario';
+
+    this.hotbarSlotsEl.innerHTML = '';
+    slots.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `hud-hotbar-slot${idx === this.selectedHotbarSlot ? ' selected' : ''}${
+        !item || item.qty <= 0 ? ' empty' : ''
+      }`;
+      btn.title = item
+        ? `[${idx + 1}] ${item.name}: ${item.qty} · ${item.note} (doble clic abre [F] Inventario)`
+        : `[${idx + 1}] Ranura vacía`;
+
+      const keyTag = document.createElement('span');
+      keyTag.className = 'hud-hotbar-key';
+      keyTag.textContent = String(idx + 1);
+      btn.appendChild(keyTag);
+
+      if (item) {
+        const cv = document.createElement('canvas');
+        cv.width = 28;
+        cv.height = 28;
+        cv.className = 'hud-hotbar-icon';
+        const cctx = cv.getContext('2d');
+        if (cctx) {
+          cctx.imageSmoothingEnabled = false;
+          this.sprites?.drawSprite(cctx, item.sprite, 0, 0, 28, 28);
+        }
+        const qty = document.createElement('span');
+        qty.className = 'hud-hotbar-qty';
+        qty.textContent = String(item.qty);
+        btn.append(cv, qty);
+      }
+
+      btn.onclick = () => {
+        btn.blur();
+        this.selectHotbarSlot(idx);
+        this.renderHotbar(state);
+      };
+      btn.ondblclick = () => {
+        btn.blur();
+        this.callbacks.onOpenCharacterMenu();
+      };
+
+      this.hotbarSlotsEl.appendChild(btn);
+    });
   }
 }

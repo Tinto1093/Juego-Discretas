@@ -18,8 +18,8 @@ const MELODY_NOTES: ReadonlyArray<number> = [
 
 function readMutedPref(): boolean {
   try {
-    if (typeof globalThis.localStorage === 'undefined') return false;
-    return globalThis.localStorage.getItem(MUTE_STORAGE_KEY) === '1';
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return false;
+    return window.localStorage.getItem(MUTE_STORAGE_KEY) === '1';
   } catch {
     return false;
   }
@@ -27,8 +27,8 @@ function readMutedPref(): boolean {
 
 function writeMutedPref(muted: boolean): void {
   try {
-    if (typeof globalThis.localStorage === 'undefined') return;
-    globalThis.localStorage.setItem(MUTE_STORAGE_KEY, muted ? '1' : '0');
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+    window.localStorage.setItem(MUTE_STORAGE_KEY, muted ? '1' : '0');
   } catch {
     // Ignorar errores de almacenamiento.
   }

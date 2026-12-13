@@ -78,8 +78,12 @@ interface SaveEnvelope {
 
 function resolveStorage(storage?: Storage): Storage | null {
   if (storage) return storage;
-  if (typeof globalThis.localStorage !== 'undefined') {
-    return globalThis.localStorage;
+  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    return window.localStorage;
+  }
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  if (desc && 'value' in desc && desc.value) {
+    return desc.value as Storage;
   }
   return null;
 }

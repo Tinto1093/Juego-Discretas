@@ -1211,7 +1211,7 @@ export function getNearbyInteriorStation(state: GameState): InteriorStation | nu
     return {
       id: 'exit_mat',
       label: 'Salir',
-      sublabel: 'Volver afuera [Esc]',
+      sublabel: 'Volver afuera [E]',
       col: firstExit.col,
       row: firstExit.row,
       action: 'exit',
