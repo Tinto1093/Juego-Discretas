@@ -1,4 +1,4 @@
-import { TOWN_COLS, TOWN_ROWS, TOWN_TILE_SIZE } from '../simulation/constants';
+import { TOWN_COLS, TOWN_ROWS, TOWN_TILE_SIZE, getHourOfDay, isNightHour } from '../simulation/constants';
 import { isRestaurantUnlocked } from '../simulation/engine';
 import type { GameState, PoliceOfficerState } from '../simulation/state';
 import {
@@ -9,9 +9,36 @@ import {
   TOWN_NPCS,
   TOWN_SIGNS,
   type TownNpcDef,
+  type TownTileKind,
   getNearbyTownInteraction,
 } from '../simulation/town';
-import type { SpriteRegistry } from './spriteRegistry';
+import type { AnySpriteId, SpriteRegistry } from './spriteRegistry';
+
+const BUILDING_SPRITE_BY_ID: Record<string, AnySpriteId> = {
+  player_house: 'building_player_house',
+  carlitos_house: 'building_carlitos_house',
+  post_office: 'building_police_station',
+  empty_cafe: 'building_cafe',
+  empty_apts: 'building_apartments',
+  empty_taller: 'building_workshop',
+  empty_ferreteria: 'building_workshop',
+  empty_correo_norte: 'building_post_office',
+  empty_estudio: 'building_shop_warm',
+  empty_libreria: 'building_shop_warm',
+  empty_optica: 'building_shop_warm',
+  empty_bodega: 'building_shop_cool',
+  empty_farmacia: 'building_shop_cool',
+  empty_abarrotes: 'building_shop_cool',
+  empty_local_sur: 'building_shop_cool',
+};
+
+function isRoadSurface(tile: TownTileKind | null): boolean {
+  return tile === 'path' || tile === 'fountain' || tile === 'door' || tile === 'exit_gate';
+}
+
+function tileVariantHash(col: number, row: number): number {
+  return Math.abs((col * 73 + row * 37 + col * row * 11) | 0);
+}
 
 export class TownRenderer {
   private camX: number | null = null;
@@ -69,27 +96,36 @@ export class TownRenderer {
 
     ctx.translate(Math.round(this.camX), Math.round(this.camY));
 
-    // 1. Tiles
+    // 1. Tiles con variación determinista + autotiling ligero de bordes
+    const waterFrame = Math.floor(elapsedSec * 1.8) % 2;
+    const tileAt = (c: number, r: number): TownTileKind | null =>
+      r >= 0 && r < TOWN_ROWS && c >= 0 && c < TOWN_COLS ? TOWN_MAP[r][c] : null;
+
     for (let row = 0; row < TOWN_ROWS; row++) {
       for (let col = 0; col < TOWN_COLS; col++) {
         const tile = TOWN_MAP[row][col];
         const x = col * ts;
         const y = row * ts;
+        const h = tileVariantHash(col, row);
+
+        const grassSprite: AnySpriteId =
+          h % 7 === 0 ? 'tile_grass_v2' : h % 3 === 0 ? 'tile_grass_v1' : 'tile_grass';
+        const pathSprite: AnySpriteId = h % 3 === 0 ? 'tile_path_v1' : 'tile_path';
 
         if (tile === 'path') {
-          sprites.drawSprite(ctx, 'tile_path', x, y, ts, ts);
+          sprites.drawSprite(ctx, pathSprite, x, y, ts, ts);
+          this.drawPathCurbs(ctx, x, y, ts, tileAt, col, row);
         } else if (tile === 'water') {
-          sprites.drawSprite(ctx, 'tile_water', x, y, ts, ts);
-          const waveOffset = Math.sin(elapsedSec * 2.5 + col + row) * 2;
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-          ctx.fillRect(x + 10 + waveOffset, y + 16, 14, 2);
+          const wSprite: AnySpriteId = (h + waterFrame) % 2 === 0 ? 'tile_water' : 'tile_water_v1';
+          sprites.drawSprite(ctx, wSprite, x, y, ts, ts);
+          this.drawWaterShores(ctx, x, y, ts, tileAt, col, row, elapsedSec);
         } else if (tile === 'fountain') {
           sprites.drawSprite(ctx, 'tile_path', x, y, ts, ts);
         } else if (tile === 'tree') {
-          sprites.drawSprite(ctx, 'tile_grass', x, y, ts, ts);
+          sprites.drawSprite(ctx, grassSprite, x, y, ts, ts);
           sprites.drawSprite(ctx, 'tile_forest', x, y, ts, ts);
         } else {
-          sprites.drawSprite(ctx, 'tile_grass', x, y, ts, ts);
+          sprites.drawSprite(ctx, grassSprite, x, y, ts, ts);
         }
 
         if (tile === 'flower') {
@@ -97,14 +133,14 @@ export class TownRenderer {
         } else if (tile === 'fence') {
           this.drawFenceTile(ctx, x, y);
         } else if (tile === 'door') {
-          sprites.drawSprite(ctx, 'tile_path', x, y, ts, ts);
-          ctx.fillStyle = '#B45309';
-          ctx.fillRect(x + 10, y + 4, ts - 20, 10);
-          ctx.fillStyle = '#F59E0B';
-          ctx.fillRect(x + 14, y + 6, ts - 28, 4);
+          sprites.drawSprite(ctx, pathSprite, x, y, ts, ts);
+          ctx.fillStyle = '#6B3E26';
+          ctx.fillRect(x + 9, y + 3, ts - 18, 9);
+          ctx.fillStyle = '#D99B52';
+          ctx.fillRect(x + 12, y + 5, ts - 24, 4);
         } else if (tile === 'exit_gate') {
-          sprites.drawSprite(ctx, 'tile_path', x, y, ts, ts);
-          ctx.fillStyle = 'rgba(15, 118, 110, 0.85)';
+          sprites.drawSprite(ctx, pathSprite, x, y, ts, ts);
+          ctx.fillStyle = 'rgba(15, 118, 110, 0.86)';
           ctx.fillRect(x + 3, y + 3, ts - 6, ts - 6);
           ctx.strokeStyle = '#FACC15';
           ctx.lineWidth = 2;
@@ -181,15 +217,16 @@ export class TownRenderer {
     }
     ctx.restore();
 
-    // 2. Buildings (funcionales + vacíos/decorativos)
+    // 2. Buildings (funcionales + vacíos/decorativos con fachadas diferenciadas)
     for (const eb of TOWN_EMPTY_BUILDINGS) {
       const bx = eb.col * ts;
       const by = eb.row * ts;
       const bw = eb.width * ts;
       const bh = eb.height * ts;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-      ctx.fillRect(bx + 6, by + 10, bw - 8, bh - 4);
-      sprites.drawSprite(ctx, eb.spriteId, bx, by, bw, bh, { alpha: 0.92 });
+      ctx.fillStyle = 'rgba(29, 39, 54, 0.22)';
+      ctx.fillRect(bx + 6, by + 10, bw - 8, bh - 2);
+      const spriteId = BUILDING_SPRITE_BY_ID[eb.id] ?? eb.spriteId;
+      sprites.drawSprite(ctx, spriteId, bx, by, bw, bh);
     }
 
     const restaurantOpen = isRestaurantUnlocked(state);
@@ -199,14 +236,15 @@ export class TownRenderer {
       const bw = b.width * ts;
       const bh = b.height * ts;
 
-      // Ground shadow
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
-      ctx.fillRect(bx + 6, by + 10, bw - 8, bh - 4);
+      // Sombra proyectada suave
+      ctx.fillStyle = 'rgba(29, 39, 54, 0.24)';
+      ctx.fillRect(bx + 6, by + 10, bw - 8, bh - 2);
 
       if (b.id === 'restaurant' && restaurantOpen) {
-        sprites.drawSprite(ctx, 'node_post_market', bx, by, bw, bh);
+        sprites.drawSprite(ctx, 'building_restaurant_open', bx, by, bw, bh);
       } else {
-        sprites.drawSprite(ctx, b.spriteId, bx, by, bw, bh);
+        const spriteId = BUILDING_SPRITE_BY_ID[b.id] ?? b.spriteId;
+        sprites.drawSprite(ctx, spriteId, bx, by, bw, bh);
       }
     }
 
@@ -254,6 +292,9 @@ export class TownRenderer {
     for (const actor of actors) {
       actor.draw();
     }
+
+    // 4b. Micro-VFX ambientales (agua, chimenea, faroles/luciérnagas de noche)
+    this.drawAmbientVfx(ctx, ts, state, elapsedSec);
 
     // 5. Floating [E] interaction prompt
     const nearby = getNearbyTownInteraction(state);
@@ -459,6 +500,11 @@ export class TownRenderer {
       );
     };
 
+    // Contorno suave unificado estilo GBA
+    px(4, 1 + bob, 8, 7, '#261C1A');
+    px(2, 8 + bob, 12, 5, '#261C1A');
+    px(4, 13, 8, 3, '#261C1A');
+
     // Cabello / sombrero según personaje
     if (npc.id === 'memo') {
       // Gorra de domiciliario
@@ -541,37 +587,209 @@ export class TownRenderer {
     col: number,
     row: number,
   ): void {
-    const colors = ['#F472B6', '#FACC15', '#FB923C', '#E879F9'];
+    const colors = ['#E15B8A', '#FACC15', '#FB923C', '#EDE3CE'];
     const c1 = colors[(col + row) % colors.length];
     const c2 = colors[(col * 3 + row) % colors.length];
-    ctx.fillStyle = '#3F6212';
-    ctx.fillRect(x + 12, y + 18, 4, 4);
-    ctx.fillRect(x + 30, y + 30, 4, 4);
+    // Hojas base suaves
+    ctx.fillStyle = '#32633F';
+    ctx.fillRect(x + 9, y + 18, 9, 4);
+    ctx.fillRect(x + 27, y + 29, 9, 4);
+    ctx.fillStyle = '#68A357';
+    ctx.fillRect(x + 10, y + 17, 7, 3);
+    ctx.fillRect(x + 28, y + 28, 7, 3);
+    // Pétalos en cruz + centro dorado
     ctx.fillStyle = c1;
-    ctx.fillRect(x + 10, y + 14, 7, 7);
+    ctx.fillRect(x + 11, y + 12, 6, 6);
     ctx.fillStyle = c2;
-    ctx.fillRect(x + 28, y + 26, 7, 7);
+    ctx.fillRect(x + 29, y + 23, 6, 6);
     ctx.fillStyle = '#FEF08A';
-    ctx.fillRect(x + 12, y + 16, 3, 3);
-    ctx.fillRect(x + 30, y + 28, 3, 3);
+    ctx.fillRect(x + 13, y + 14, 2, 2);
+    ctx.fillRect(x + 31, y + 25, 2, 2);
   }
 
   private drawFenceTile(ctx: CanvasRenderingContext2D, x: number, y: number): void {
     const ts = TOWN_TILE_SIZE;
-    // Horizontal rails
-    ctx.fillStyle = '#78350F';
-    ctx.fillRect(x, y + 16, ts, 6);
-    ctx.fillRect(x, y + 30, ts, 6);
-    ctx.fillStyle = '#92400E';
-    ctx.fillRect(x, y + 17, ts, 2);
-    ctx.fillRect(x, y + 31, ts, 2);
-    // Vertical posts
-    ctx.fillStyle = '#57321A';
-    ctx.fillRect(x + 6, y + 10, 8, ts - 16);
-    ctx.fillRect(x + ts - 14, y + 10, 8, ts - 16);
-    ctx.fillStyle = '#B45309';
-    ctx.fillRect(x + 7, y + 10, 6, 4);
-    ctx.fillRect(x + ts - 13, y + 10, 6, 4);
+    // Sombra en pasto
+    ctx.fillStyle = 'rgba(38, 28, 26, 0.18)';
+    ctx.fillRect(x, y + 38, ts, 4);
+    // Travesaños con borde oscuro
+    ctx.fillStyle = '#4B2B1C';
+    ctx.fillRect(x, y + 15, ts, 8);
+    ctx.fillRect(x, y + 29, ts, 8);
+    ctx.fillStyle = '#8F5834';
+    ctx.fillRect(x, y + 16, ts, 5);
+    ctx.fillRect(x, y + 30, ts, 5);
+    ctx.fillStyle = '#B87B4B';
+    ctx.fillRect(x, y + 16, ts, 2);
+    ctx.fillRect(x, y + 30, ts, 2);
+    // Postes verticales con remate iluminado
+    for (const px of [x + 6, x + ts - 14]) {
+      ctx.fillStyle = '#4B2B1C';
+      ctx.fillRect(px, y + 9, 8, ts - 14);
+      ctx.fillStyle = '#8F5834';
+      ctx.fillRect(px + 1, y + 10, 6, ts - 17);
+      ctx.fillStyle = '#B87B4B';
+      ctx.fillRect(px + 1, y + 10, 6, 3);
+    }
+  }
+
+  private drawPathCurbs(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    ts: number,
+    tileAt: (c: number, r: number) => TownTileKind | null,
+    col: number,
+    row: number,
+  ): void {
+    const n = !isRoadSurface(tileAt(col, row - 1));
+    const s = !isRoadSurface(tileAt(col, row + 1));
+    const w = !isRoadSurface(tileAt(col - 1, row));
+    const e = !isRoadSurface(tileAt(col + 1, row));
+    const edgeColor = '#9D896E';
+    const rimColor = '#DED0B6';
+    if (n) {
+      ctx.fillStyle = edgeColor;
+      ctx.fillRect(x, y, ts, 2);
+      ctx.fillStyle = rimColor;
+      ctx.fillRect(x, y + 2, ts, 2);
+    }
+    if (s) {
+      ctx.fillStyle = rimColor;
+      ctx.fillRect(x, y + ts - 4, ts, 2);
+      ctx.fillStyle = edgeColor;
+      ctx.fillRect(x, y + ts - 2, ts, 2);
+    }
+    if (w) {
+      ctx.fillStyle = edgeColor;
+      ctx.fillRect(x, y, 2, ts);
+      ctx.fillStyle = rimColor;
+      ctx.fillRect(x + 2, y, 2, ts);
+    }
+    if (e) {
+      ctx.fillStyle = rimColor;
+      ctx.fillRect(x + ts - 4, y, 2, ts);
+      ctx.fillStyle = edgeColor;
+      ctx.fillRect(x + ts - 2, y, 2, ts);
+    }
+  }
+
+  private drawWaterShores(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    ts: number,
+    tileAt: (c: number, r: number) => TownTileKind | null,
+    col: number,
+    row: number,
+    elapsedSec: number,
+  ): void {
+    const foamPulse = Math.round(Math.sin(elapsedSec * 2.5 + col + row) * 1);
+    const bank = '#A68E6B';
+    const foam = 'rgba(218, 242, 255, 0.55)';
+    const n = tileAt(col, row - 1);
+    const s = tileAt(col, row + 1);
+    const w = tileAt(col - 1, row);
+    const e = tileAt(col + 1, row);
+    if (n && n !== 'water') {
+      ctx.fillStyle = bank;
+      ctx.fillRect(x, y, ts, 4);
+      ctx.fillStyle = foam;
+      ctx.fillRect(x + 2, y + 4 + foamPulse, ts - 4, 2);
+    }
+    if (s && s !== 'water') {
+      ctx.fillStyle = bank;
+      ctx.fillRect(x, y + ts - 4, ts, 4);
+      ctx.fillStyle = foam;
+      ctx.fillRect(x + 2, y + ts - 6 - foamPulse, ts - 4, 2);
+    }
+    if (w && w !== 'water') {
+      ctx.fillStyle = bank;
+      ctx.fillRect(x, y, 4, ts);
+      ctx.fillStyle = foam;
+      ctx.fillRect(x + 4 + foamPulse, y + 2, 2, ts - 4);
+    }
+    if (e && e !== 'water') {
+      ctx.fillStyle = bank;
+      ctx.fillRect(x + ts - 4, y, 4, ts);
+      ctx.fillStyle = foam;
+      ctx.fillRect(x + ts - 6 - foamPulse, y + 2, 2, ts - 4);
+    }
+  }
+
+  private drawAmbientVfx(
+    ctx: CanvasRenderingContext2D,
+    ts: number,
+    state: GameState,
+    elapsedSec: number,
+  ): void {
+    ctx.save();
+
+    // 1. Espuma / gotitas de agua en la Fuente Central (cols 18..20, rows 15..17)
+    const fx = 19.5 * ts;
+    const fy = 16.05 * ts;
+    for (let i = 0; i < 6; i++) {
+      const phase = (elapsedSec * 1.4 + i * 0.37) % 1;
+      const angle = (i / 6) * Math.PI * 2 + elapsedSec * 0.4;
+      const dist = 6 + phase * 14;
+      const gx = Math.round(fx + Math.cos(angle) * dist);
+      const gy = Math.round(fy - Math.sin(phase * Math.PI) * 10 + Math.sin(angle) * dist * 0.45);
+      ctx.fillStyle = `rgba(224, 245, 255, ${(1 - phase) * 0.78})`;
+      ctx.fillRect(gx, gy, 3, 3);
+    }
+
+    // 2. Humo suave saliendo de la chimenea de Tu Casa (col 6..9, row 5..8)
+    const chimX = 6 * ts + 37 * 3;
+    const chimY = 5 * ts + 4;
+    for (let i = 0; i < 4; i++) {
+      const p = (elapsedSec * 0.32 + i * 0.25) % 1;
+      const sx = Math.round(chimX + Math.sin(elapsedSec * 1.6 + i) * 5 + p * 8);
+      const sy = Math.round(chimY - p * 34);
+      const size = Math.round(4 + p * 5);
+      ctx.fillStyle = `rgba(241, 236, 228, ${(1 - p) * 0.42})`;
+      ctx.fillRect(sx, sy, size, size);
+    }
+
+    // 3. Faroles en esquinas de Plaza Central + luciérnagas de noche
+    const hour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
+    const night = isNightHour(hour);
+    const lanternSpots = [
+      { col: 17.5, row: 14.5 },
+      { col: 21.5, row: 14.5 },
+      { col: 17.5, row: 18.2 },
+      { col: 21.5, row: 18.2 },
+    ];
+    for (const spot of lanternSpots) {
+      const lx = Math.round(spot.col * ts);
+      const ly = Math.round(spot.row * ts);
+      if (night) {
+        const pulse = 0.22 + 0.05 * Math.sin(elapsedSec * 3 + spot.col);
+        ctx.fillStyle = `rgba(253, 224, 71, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(lx, ly - 10, 34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#261C1A';
+      ctx.fillRect(lx - 2, ly - 12, 4, 15);
+      ctx.fillStyle = night ? '#FDE047' : '#CBD5E1';
+      ctx.fillRect(lx - 3, ly - 16, 6, 5);
+      ctx.fillStyle = '#4B2B1C';
+      ctx.fillRect(lx - 4, ly - 17, 8, 2);
+    }
+
+    if (night) {
+      for (let i = 0; i < 10; i++) {
+        const baseC = 4 + ((i * 7) % 31);
+        const baseR = 8 + ((i * 5) % 20);
+        const wx = baseC * ts + Math.sin(elapsedSec * 0.9 + i * 1.7) * 18;
+        const wy = baseR * ts + Math.cos(elapsedSec * 1.1 + i * 2.3) * 14;
+        const blink = 0.35 + 0.65 * Math.max(0, Math.sin(elapsedSec * 2.8 + i * 1.9));
+        ctx.fillStyle = `rgba(253, 224, 71, ${blink * 0.85})`;
+        ctx.fillRect(Math.round(wx), Math.round(wy), 3, 3);
+      }
+    }
+
+    ctx.restore();
   }
 
   private drawMailTruck(ctx: CanvasRenderingContext2D, truckX: number, truckY: number): void {

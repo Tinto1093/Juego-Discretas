@@ -16,7 +16,7 @@ import {
   evalQuadBezier,
   type EdgeCurve,
 } from './geometry';
-import type { SpriteId, SpriteRegistry } from './spriteRegistry';
+import type { AnySpriteId, SpriteId, SpriteRegistry } from './spriteRegistry';
 
 export interface HoverState {
   cell: { col: number; row: number } | null;
@@ -117,31 +117,35 @@ export class GameRenderer {
         const cell = map.cells[row][col];
         const x = col * ts;
         const y = row * ts;
+        const h = Math.abs((col * 73 + row * 37 + col * row * 11) | 0);
+        const grassId: AnySpriteId =
+          h % 7 === 0 ? 'tile_grass_v2' : h % 3 === 0 ? 'tile_grass_v1' : 'tile_grass';
 
         if (sprites) {
-          const tileSpriteId: SpriteId =
-            cell.terrain === 'forest'
-              ? 'tile_forest'
-              : cell.terrain === 'desert'
+          if (cell.terrain === 'forest') {
+            sprites.drawSprite(ctx, grassId, x, y, ts, ts, { alpha: 0.58 });
+            sprites.drawSprite(ctx, 'tile_forest', x, y, ts, ts, { alpha: 0.66 });
+          } else {
+            const tileSpriteId: AnySpriteId =
+              cell.terrain === 'desert'
                 ? 'tile_desert'
                 : cell.terrain === 'swamp'
                   ? 'tile_swamp'
                   : cell.terrain === 'mountain'
                     ? 'tile_mountain'
                     : cell.terrain === 'road'
-                      ? 'tile_path'
-                      : 'tile_grass';
+                      ? (h % 3 === 0 ? 'tile_path_v1' : 'tile_path')
+                      : grassId;
 
-          const spriteAlpha =
-            cell.terrain === 'meadow'
-              ? 0.42
-              : cell.terrain === 'desert'
-                ? 0.52
-                : cell.terrain === 'forest'
-                  ? 0.46
-                  : 0.48;
+            const spriteAlpha =
+              cell.terrain === 'meadow'
+                ? 0.58
+                : cell.terrain === 'desert'
+                  ? 0.64
+                  : 0.66;
 
-          sprites.drawSprite(ctx, tileSpriteId, x, y, ts, ts, { alpha: spriteAlpha });
+            sprites.drawSprite(ctx, tileSpriteId, x, y, ts, ts, { alpha: spriteAlpha });
+          }
         } else if (cell.terrain === 'meadow') {
           ctx.fillStyle = '#E4EED6';
           ctx.fillRect(x, y, ts, ts);
@@ -171,8 +175,8 @@ export class GameRenderer {
       }
     }
 
-    // Grilla sutil
-    ctx.strokeStyle = '#E6E0D4';
+    // Grilla sutil para no tapar el arte del terreno
+    ctx.strokeStyle = 'rgba(92, 82, 68, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let col = 0; col <= map.cols; col++) {
@@ -674,12 +678,26 @@ export class GameRenderer {
         ? '#64748B'
         : isCurrentLocation
           ? '#0F766E'
-          : '#222428';
+          : '#261C1A';
     const isHighlighted = isEdgeStart || isNodeSelected;
     const baseR = isHovered || isHighlighted || node.fixed ? 21 : 19;
     const r = baseR * zoomBoost;
 
     ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    // Sombra suave bajo el nodo
+    ctx.fillStyle = 'rgba(38, 28, 26, 0.14)';
+    if (node.kind === 'source') {
+      ctx.fillRect(center.x - r * 1.07 + 2, center.y - r * 0.88 + 4, r * 2.15, r * 1.85);
+    } else if (node.kind === 'packer') {
+      const sz = r * 1.75;
+      ctx.fillRect(center.x - sz * 0.5 + 2, center.y - sz * 0.5 + 4, sz, sz);
+    } else {
+      ctx.beginPath();
+      ctx.arc(center.x + 1.5, center.y + 3, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (isEdgeStart || isNodeSelected || isCurrentLocation) {
       ctx.strokeStyle = isEdgeStart ? '#2563EB' : isNodeSelected ? '#10B981' : '#0F766E';

@@ -1,6 +1,7 @@
 import { INTERIOR_TILE_SIZE, getHourOfDay, isNightHour } from '../simulation/constants';
 import {
   type FarmTileKind,
+  type HouseTileKind,
   type InteriorPropVisual,
   type InteriorStation,
   getInteriorDimensions,
@@ -160,13 +161,19 @@ export class InteriorRenderer {
     const nearbyStation = getNearbyInteriorStation(state);
     const hour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
     const night = isNightHour(hour);
-    const theme = interior.kind === 'pollito_farm' ? null : ROOM_THEMES[interior.kind];
+    const theme =
+      interior.kind === 'pollito_farm' || interior.kind === 'player_house'
+        ? null
+        : ROOM_THEMES[interior.kind];
 
     ctx.save();
     ctx.scale(dpr, dpr);
 
     // Ambient backdrop tailored to each building
-    ctx.fillStyle = theme?.backdrop ?? '#182018';
+    ctx.fillStyle =
+      interior.kind === 'player_house'
+        ? '#1C1510'
+        : theme?.backdrop ?? '#182018';
     ctx.fillRect(0, 0, viewW, viewH);
 
     // Room title badge above frame
@@ -190,9 +197,15 @@ export class InteriorRenderer {
         const x = col * ts;
         const y = row * ts;
         const farmTile = room.tileMap?.[row]?.[col];
+        const houseTile = room.houseTileMap?.[row]?.[col];
 
         if (farmTile && room.tileMap) {
           this.drawFarmTile(ctx, farmTile, col, row, x, y, ts, room.tileMap);
+          continue;
+        }
+
+        if (houseTile && room.houseTileMap) {
+          this.drawHouseTile(ctx, houseTile, col, row, x, y, ts, room.houseTileMap);
           continue;
         }
 
@@ -206,6 +219,35 @@ export class InteriorRenderer {
           this.drawWallTile(ctx, theme, col, row, dims.cols, dims.rows, x, y, ts);
         }
       }
+    }
+
+    // 1b. House rugs, windows & room tags for player_house
+    if (interior.kind === 'player_house') {
+      // Bedroom rug
+      this.drawRug(
+        ctx,
+        { col: 2.1, row: 3.1, w: 2.3, h: 1.4, fill: '#581C87', border: '#D8B4FE', inner: '#7E22CE' },
+        ts,
+      );
+      // Big living room rug
+      this.drawRug(
+        ctx,
+        { col: 1.8, row: 6.4, w: 4.1, h: 2.1, fill: '#991B1B', border: '#FDE68A', inner: '#B45309' },
+        ts,
+      );
+      // Windows in living room hallway wall
+      this.drawWindowAndBeam(ctx, 6 * ts, 0, ts, night, '#F59E0B');
+      this.drawWindowAndBeam(ctx, 7 * ts, 0, ts, night, '#F59E0B');
+      // Subtle translucent shade over inaccessible parents' room
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 8, 16, 0.42)';
+      ctx.fillRect(10 * ts, 1 * ts, 3 * ts, 3 * ts);
+      ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PADRES (CERRADO)', 11.5 * ts, 2.5 * ts);
+      ctx.restore();
     }
 
     // 1b. Decorative rug + sunlit window beams + LED trim for non-farm rooms
@@ -243,78 +285,76 @@ export class InteriorRenderer {
       ctx.restore();
     }
 
-    // 2. Stations & inspectable furniture props
+    // 2. Stations & inspectable furniture props (supports multi-tile width/height)
     for (const station of room.stations) {
       const sx = station.col * ts;
       const sy = station.row * ts;
+      const sw = (station.width ?? 1) * ts;
+      const sh = (station.height ?? 1) * ts;
       const isHighlighted = nearbyStation?.id === station.id;
 
       ctx.save();
-      if (station.action === 'inspect_prop' && station.propVisual) {
-        // Warm glow for lamps
-        if (station.propVisual === 'lamp') {
-          const glow = ctx.createRadialGradient(
-            sx + ts / 2,
-            sy + ts * 0.42,
-            4,
-            sx + ts / 2,
-            sy + ts * 0.42,
-            ts * 1.45,
-          );
-          glow.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
-          glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
-          ctx.fillStyle = glow;
-          ctx.fillRect(sx - ts, sy - ts * 0.6, ts * 3, ts * 2.5);
-        }
+      if (station.propVisual === 'lamp') {
+        const glow = ctx.createRadialGradient(
+          sx + sw / 2,
+          sy + sh * 0.42,
+          4,
+          sx + sw / 2,
+          sy + sh * 0.42,
+          ts * 1.65,
+        );
+        glow.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
+        glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(sx - ts, sy - ts * 0.6, sw + ts * 2, sh + ts * 1.5);
+      }
 
-        // Ground shadow
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-        ctx.fillRect(sx + 8, sy + ts - 10, ts - 16, 6);
-        this.drawPropVisual(ctx, station.propVisual, sx, sy, ts, elapsedSec);
+      if (
+        (station.action === 'inspect_prop' ||
+          station.action === 'sleep' ||
+          station.action === 'open_map' ||
+          station.action === 'locked_door') &&
+        station.propVisual
+      ) {
+        if (station.propVisual !== 'wall_map' && station.propVisual !== 'locked_door') {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+          ctx.fillRect(sx + 6, sy + sh - 9, sw - 12, 6);
+        }
+        this.drawPropVisual(ctx, station.propVisual, sx, sy, sw, sh, elapsedSec);
 
         if (isHighlighted) {
-          ctx.strokeStyle = '#10B981';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(sx + 4, sy + 4, ts - 8, ts - 8);
-        }
-      } else if (station.action === 'sleep') {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
-        ctx.fillRect(sx + 8, sy + ts - 10, ts - 16, 6);
-        this.drawPropVisual(ctx, 'bed', sx, sy, ts, elapsedSec);
-        if (isHighlighted) {
-          ctx.strokeStyle = '#10B981';
+          ctx.strokeStyle = station.action === 'open_map' ? '#60A5FA' : '#10B981';
           ctx.lineWidth = 2.5;
-          ctx.strokeRect(sx + 4, sy + 4, ts - 8, ts - 8);
+          ctx.strokeRect(sx + 3, sy + 3, sw - 6, sh - 6);
         }
       } else if (station.spriteId === 'char_carlitos' || station.spriteId === 'char_pollito') {
-        // NPC standing on subtle floor shadow without a boxy white card
         ctx.fillStyle = isHighlighted ? 'rgba(16, 185, 129, 0.28)' : 'rgba(15, 23, 42, 0.3)';
         ctx.beginPath();
-        ctx.ellipse(sx + ts / 2, sy + ts - 10, 16, 7, 0, 0, Math.PI * 2);
+        ctx.ellipse(sx + sw / 2, sy + sh - 10, 16, 7, 0, 0, Math.PI * 2);
         ctx.fill();
         if (isHighlighted) {
           ctx.strokeStyle = '#10B981';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.ellipse(sx + ts / 2, sy + ts - 10, 20, 9, 0, 0, Math.PI * 2);
+          ctx.ellipse(sx + sw / 2, sy + sh - 10, 20, 9, 0, 0, Math.PI * 2);
           ctx.stroke();
         }
-        sprites.drawSprite(ctx, station.spriteId, sx + 8, sy + 6, ts - 16, ts - 16, {
+        sprites.drawSprite(ctx, station.spriteId, sx + 8, sy + 6, sw - 16, sh - 16, {
           frame: Math.floor(elapsedSec * 2) % 2,
         });
       } else {
-        this.drawStationFurniture(ctx, station, sx, sy, ts, isHighlighted, sprites, elapsedSec);
+        this.drawStationFurniture(ctx, station, sx, sy, sw, sh, isHighlighted, sprites, elapsedSec);
       }
 
-      // Label capsule
-      const cx = sx + ts / 2;
+      // Label capsule centered on furniture footprint
+      const cx = sx + sw / 2;
       ctx.font = '700 9.5px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       const labelW = Math.ceil(ctx.measureText(station.label).width) + 8;
       const labelX = Math.round(cx - labelW / 2);
-      const labelY = sy + ts + 1;
-      ctx.fillStyle = 'rgba(12, 16, 26, 0.86)';
+      const labelY = sy + sh + 1;
+      ctx.fillStyle = 'rgba(12, 16, 26, 0.88)';
       ctx.fillRect(labelX, labelY, labelW, 13);
       ctx.fillStyle = isHighlighted ? '#6EE7B7' : '#F8FAFC';
       ctx.fillText(station.label, cx, labelY + 7);
@@ -346,9 +386,10 @@ export class InteriorRenderer {
 
     // 4. Floating [E] interaction prompt
     if (nearbyStation) {
-      const ix = (nearbyStation.col + 0.5) * ts;
+      const nsw = nearbyStation.width ?? 1;
+      const ix = (nearbyStation.col + nsw / 2) * ts;
       const iy = nearbyStation.row * ts - 10 + Math.sin(elapsedSec * 4) * 2;
-      this.drawInteractionPrompt(ctx, ix, iy, nearbyStation.label);
+      this.drawInteractionPrompt(ctx, ix, Math.max(28, iy), nearbyStation.label);
     }
 
     ctx.restore();
@@ -368,6 +409,8 @@ export class InteriorRenderer {
     if (theme.floorMode === 'checker') {
       ctx.fillStyle = (col + row) % 2 === 0 ? theme.floorBase : theme.floorAlt;
       ctx.fillRect(x, y, ts, ts);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.fillRect(x + 1, y + 1, ts - 2, 2);
       ctx.strokeStyle = theme.floorSeam;
       ctx.lineWidth = 1;
       ctx.strokeRect(x, y, ts, ts);
@@ -431,11 +474,13 @@ export class InteriorRenderer {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
       ctx.fillRect(x + 14, y + 10, 2, ts - 22);
       ctx.fillRect(x + 40, y + 10, 2, ts - 22);
-      // Zócalo inferior
+      // Zócalo inferior + sombra proyectada sobre el suelo
       ctx.fillStyle = theme.wallTrim;
       ctx.fillRect(x, y + ts - 11, ts, 11);
       ctx.fillStyle = theme.wallAccent;
       ctx.fillRect(x, y + ts - 12, ts, 2);
+      ctx.fillStyle = 'rgba(38, 28, 26, 0.2)';
+      ctx.fillRect(x, y + ts, ts, 5);
     } else if (col === 0 || col === cols - 1) {
       ctx.fillStyle = theme.wallTop;
       ctx.fillRect(col === 0 ? x + ts - 8 : x, y, 8, ts);
@@ -538,13 +583,14 @@ export class InteriorRenderer {
     station: InteriorStation,
     sx: number,
     sy: number,
-    ts: number,
+    sw: number,
+    sh: number,
     isHighlighted: boolean,
     sprites: SpriteRegistry,
     elapsedSec: number,
   ): void {
-    const ux = ts / 16;
-    const uy = ts / 16;
+    const ux = sw / 16;
+    const uy = sh / 16;
     const px = (gx: number, gy: number, gw: number, gh: number, color: string): void => {
       ctx.fillStyle = color;
       ctx.fillRect(
@@ -557,65 +603,62 @@ export class InteriorRenderer {
 
     // Sombra suave bajo mueble/equipo
     ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    ctx.fillRect(sx + 6, sy + ts - 9, ts - 12, 6);
+    ctx.fillRect(sx + 6, sy + sh - 9, sw - 12, 6);
 
     if (station.id === 'desk') {
-      // Escritorio cálido de madera con cuaderno y lámpara
-      const glow = ctx.createRadialGradient(sx + 18, sy + 14, 2, sx + 18, sy + 14, 34);
-      glow.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
+      // Escritorio amplio de madera con laptop/app y lámpara cálida
+      const glow = ctx.createRadialGradient(sx + sw * 0.22, sy + 14, 2, sx + sw * 0.22, sy + 14, 42);
+      glow.addColorStop(0, 'rgba(253, 224, 71, 0.36)');
       glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
       ctx.fillStyle = glow;
-      ctx.fillRect(sx - 12, sy - 12, ts + 24, ts + 24);
+      ctx.fillRect(sx - 12, sy - 12, sw + 24, sh + 24);
 
-      px(1, 5, 14, 5, '#8B5A2B');
-      px(1, 5, 14, 1, '#C18B54');
-      px(2, 10, 2, 5, '#5C3A21');
-      px(12, 10, 2, 5, '#5C3A21');
-      // Cuaderno abierto
-      px(6, 4, 6, 3, '#FEF3C7');
-      px(9, 4, 1, 3, '#D97706');
+      px(0.5, 5, 15, 6, '#8B5A2B');
+      px(0.5, 5, 15, 1.5, '#C18B54');
+      px(1.5, 11, 1.8, 4, '#5C3A21');
+      px(12.7, 11, 1.8, 4, '#5C3A21');
+      // Laptop / App
+      px(6.5, 2.5, 5.5, 4.5, '#1E293B');
+      px(7.1, 3.1, 4.3, 3.2, Math.sin(elapsedSec * 2.5) > 0 ? '#A855F7' : '#38BDF8');
+      px(6.5, 7, 5.5, 1.2, '#475569');
+      // Cuaderno
+      px(12.5, 6, 2.3, 3, '#FEF3C7');
       // Lámpara de escritorio
-      px(3, 4, 2, 2, '#92400E');
-      px(2, 2, 4, 2, '#FDE047');
+      px(2.1, 4, 1.4, 2.5, '#92400E');
+      px(1.3, 2, 3, 2.2, '#FDE047');
     } else if (station.id === 'carlitos_pc') {
-      // Battlestation gamer con doble monitor morado/cian
-      const glow = ctx.createRadialGradient(sx + ts / 2, sy + 18, 4, sx + ts / 2, sy + 18, 44);
+      const glow = ctx.createRadialGradient(sx + sw / 2, sy + 18, 4, sx + sw / 2, sy + 18, 44);
       glow.addColorStop(0, 'rgba(192, 132, 252, 0.35)');
       glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
       ctx.fillStyle = glow;
-      ctx.fillRect(sx - 16, sy - 14, ts + 32, ts + 30);
+      ctx.fillRect(sx - 16, sy - 14, sw + 32, sh + 30);
 
       px(1, 6, 14, 4, '#1E293B');
       px(2, 10, 2, 5, '#0F172A');
       px(12, 10, 2, 5, '#0F172A');
-      // Monitores
       px(2, 2, 5, 4, '#0F172A');
       px(3, 3, 3, 2, Math.sin(elapsedSec * 3) > 0 ? '#C084FC' : '#22D3EE');
       px(9, 2, 5, 4, '#0F172A');
       px(10, 3, 3, 2, '#22D3EE');
-      // Teclado RGB
       px(5, 7, 6, 2, '#334155');
       px(6, 7, 4, 1, '#A855F7');
     } else if (station.id === 'post_counter') {
-      // Mostrador policial de madera con chapa dorada
       px(1, 5, 14, 6, '#1E3A5F');
       px(1, 4, 14, 2, '#B45309');
       px(2, 11, 12, 4, '#152A45');
-      // Chapa / expediente
       px(6, 7, 4, 3, '#F59E0B');
       px(7, 8, 2, 1, '#FEF3C7');
       px(11, 3, 3, 2, '#F8FAFC');
     } else {
-      // Estación operativa estilizada (calidad, capacidad, nodo)
       ctx.fillStyle = isHighlighted ? '#FFFFFF' : '#F1F5F9';
       ctx.strokeStyle = isHighlighted ? '#10B981' : station.accentColor;
       ctx.lineWidth = isHighlighted ? 3 : 2;
-      ctx.fillRect(sx + 5, sy + 5, ts - 10, ts - 10);
-      ctx.strokeRect(sx + 5, sy + 5, ts - 10, ts - 10);
+      ctx.fillRect(sx + 5, sy + 5, sw - 10, sh - 10);
+      ctx.strokeRect(sx + 5, sy + 5, sw - 10, sh - 10);
       ctx.fillStyle = station.accentColor;
-      ctx.fillRect(sx + 5, sy + 5, ts - 10, 9);
+      ctx.fillRect(sx + 5, sy + 5, sw - 10, 9);
       if (station.spriteId) {
-        sprites.drawSprite(ctx, station.spriteId, sx + 12, sy + 15, ts - 24, ts - 24);
+        sprites.drawSprite(ctx, station.spriteId, sx + 12, sy + 15, sw - 24, sh - 24);
       } else {
         px(4, 6, 8, 6, '#1E293B');
         px(5, 7, 6, 4, station.accentColor);
@@ -625,7 +668,96 @@ export class InteriorRenderer {
     if (isHighlighted) {
       ctx.strokeStyle = '#10B981';
       ctx.lineWidth = 2.5;
-      ctx.strokeRect(sx + 3, sy + 3, ts - 6, ts - 6);
+      ctx.strokeRect(sx + 3, sy + 3, sw - 6, sh - 6);
+    }
+  }
+
+  private drawHouseTile(
+    ctx: CanvasRenderingContext2D,
+    tile: HouseTileKind,
+    col: number,
+    row: number,
+    x: number,
+    y: number,
+    ts: number,
+    houseMap: ReadonlyArray<ReadonlyArray<HouseTileKind>>,
+  ): void {
+    const hash = (col * 29 + row * 13) % 5;
+
+    switch (tile) {
+      case 'bedroom_floor':
+        ctx.fillStyle = (row + (col % 2)) % 2 === 0 ? '#C9A27E' : '#BE9671';
+        ctx.fillRect(x, y, ts, ts);
+        ctx.fillStyle = '#926A48';
+        ctx.fillRect(x, y + 14, ts, 1);
+        ctx.fillRect(x, y + 28, ts, 1);
+        ctx.fillRect(x, y + 42, ts, 1);
+        ctx.fillStyle = 'rgba(255, 240, 215, 0.14)';
+        ctx.fillRect(x + 4 + hash * 4, y + 5, 16, 2);
+        break;
+
+      case 'living_floor':
+        ctx.fillStyle = (row + (col % 2)) % 2 === 0 ? '#D8B48B' : '#CCA57B';
+        ctx.fillRect(x, y, ts, ts);
+        ctx.fillStyle = '#9C734B';
+        ctx.fillRect(x, y + 14, ts, 1);
+        ctx.fillRect(x, y + 28, ts, 1);
+        ctx.fillRect(x, y + 42, ts, 1);
+        ctx.fillRect(x + ((col + row) % 2 === 0 ? 18 : 34), y, 1, 14);
+        ctx.fillRect(x + ((col + row) % 2 === 0 ? 38 : 12), y + 28, 1, 14);
+        break;
+
+      case 'kitchen_floor':
+        ctx.fillStyle = (col + row) % 2 === 0 ? '#EFE5D5' : '#D4B499';
+        ctx.fillRect(x, y, ts, ts);
+        ctx.strokeStyle = 'rgba(120, 80, 50, 0.16)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, y, ts, ts);
+        break;
+
+      case 'locked_floor':
+        ctx.fillStyle = '#6B584A';
+        ctx.fillRect(x, y, ts, ts);
+        ctx.fillStyle = '#534337';
+        ctx.fillRect(x, y + 18, ts, 2);
+        ctx.fillRect(x, y + 36, ts, 2);
+        break;
+
+      case 'locked_door':
+        ctx.fillStyle = '#5E422F';
+        ctx.fillRect(x, y, ts, ts);
+        ctx.fillStyle = '#4A2511';
+        ctx.fillRect(x + 6, y + 4, ts - 12, ts - 6);
+        ctx.fillStyle = '#78350F';
+        ctx.fillRect(x + 10, y + 8, ts - 20, ts - 14);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(x + ts - 16, y + ts / 2, 5, 5);
+        break;
+
+      case 'exit':
+        ctx.fillStyle = '#D8B48B';
+        ctx.fillRect(x, y, ts, ts);
+        this.drawWelcomeMat(ctx, x, y, ts, '#F59E0B');
+        break;
+
+      case 'wall': {
+        const belowWalkable =
+          row + 1 < houseMap.length && houseMap[row + 1][col] !== 'wall';
+        ctx.fillStyle = belowWalkable ? '#7C5840' : '#4E3626';
+        ctx.fillRect(x, y, ts, ts);
+        if (belowWalkable) {
+          ctx.fillStyle = '#5A3E2C';
+          ctx.fillRect(x, y, ts, 10);
+          ctx.fillStyle = '#3B2619';
+          ctx.fillRect(x, y + ts - 10, ts, 10);
+          ctx.fillStyle = '#D4A373';
+          ctx.fillRect(x, y + ts - 12, ts, 2);
+        } else {
+          ctx.fillStyle = '#3A261A';
+          ctx.fillRect(x, y + ts - 6, ts, 6);
+        }
+        break;
+      }
     }
   }
 
@@ -643,24 +775,28 @@ export class InteriorRenderer {
 
     switch (tile) {
       case 'grass': {
-        ctx.fillStyle = '#7BAE57';
+        ctx.fillStyle = '#73A15D';
         ctx.fillRect(x, y, ts, ts);
-        ctx.fillStyle = '#6A9C48';
-        ctx.fillRect(x + 8 + hash * 4, y + 10, 4, 3);
-        ctx.fillRect(x + 30 - hash * 2, y + 36, 4, 3);
-        ctx.fillStyle = '#92C36D';
-        ctx.fillRect(x + 14, y + 26 + (hash % 3) * 3, 3, 4);
+        ctx.fillStyle = '#58824B';
+        ctx.fillRect(x + 8 + hash * 4, y + 12, 4, 2);
+        ctx.fillRect(x + 30 - hash * 2, y + 38, 4, 2);
+        ctx.fillStyle = '#8CB96E';
+        ctx.fillRect(x + 14, y + 26 + (hash % 3) * 3, 4, 2);
+        if (hash === 0) {
+          ctx.fillStyle = '#AED082';
+          ctx.fillRect(x + 26, y + 14, 3, 2);
+        }
         break;
       }
 
       case 'dirt_path': {
-        ctx.fillStyle = '#C79E74';
+        ctx.fillStyle = '#CCBA9C';
         ctx.fillRect(x, y, ts, ts);
-        ctx.fillStyle = '#B58B62';
-        ctx.fillRect(x + 6 + hash * 4, y + 12, 6, 4);
-        ctx.fillRect(x + 32 - hash * 3, y + 38, 5, 4);
-        ctx.fillStyle = '#D9B68E';
-        ctx.fillRect(x + 20, y + 22 + (hash % 4) * 3, 4, 3);
+        ctx.fillStyle = '#B5A184';
+        ctx.fillRect(x + 6 + hash * 4, y + 12, 7, 4);
+        ctx.fillRect(x + 32 - hash * 3, y + 38, 6, 4);
+        ctx.fillStyle = '#DED0B6';
+        ctx.fillRect(x + 20, y + 22 + (hash % 4) * 3, 5, 3);
         break;
       }
 
@@ -681,13 +817,13 @@ export class InteriorRenderer {
       }
 
       case 'barn_wall': {
-        ctx.fillStyle = '#7C2D12';
+        ctx.fillStyle = '#7B2B1D';
         ctx.fillRect(x, y, ts, ts);
-        ctx.fillStyle = '#991B1B';
+        ctx.fillStyle = '#C85233';
         ctx.fillRect(x, y + 4, ts, ts - 14);
-        ctx.fillStyle = '#57321A';
+        ctx.fillStyle = '#4B2B1C';
         ctx.fillRect(x, y + ts - 10, ts, 10);
-        ctx.fillStyle = '#B45309';
+        ctx.fillStyle = '#8F5834';
         ctx.fillRect(x + 2, y + 10, ts - 4, 3);
         ctx.fillRect(x + 2, y + 24, ts - 4, 3);
         break;
@@ -788,11 +924,12 @@ export class InteriorRenderer {
     visual: InteriorPropVisual,
     x: number,
     y: number,
-    ts: number,
+    sw: number,
+    sh: number,
     elapsedSec: number,
   ): void {
-    const ux = ts / 16;
-    const uy = ts / 16;
+    const ux = sw / 16;
+    const uy = sh / 16;
     const px = (gx: number, gy: number, gw: number, gh: number, color: string): void => {
       ctx.fillStyle = color;
       ctx.fillRect(
@@ -1015,6 +1152,65 @@ export class InteriorRenderer {
         px(4, 2, 8, 4, '#FDE68A');
         px(5, 1, 6, 1, '#F59E0B');
         px(5, 5, 6, 1, '#FBBF24');
+        break;
+
+      case 'wall_map':
+        // Gran mapa del valle colgado en la pared (2×1)
+        px(0.5, 1, 15, 13, '#4A2511');
+        px(1.2, 2.2, 13.6, 10.6, '#FEF3C7');
+        // Zonas de biomas
+        px(1.6, 2.6, 3.8, 9.8, '#4D7C0F'); // Bosque
+        px(5.4, 2.6, 4.4, 9.8, '#86EFAC'); // Pradera
+        px(9.8, 2.6, 2.6, 5.2, '#FDE68A'); // Desierto
+        px(9.8, 7.8, 2.6, 4.6, '#0F766E'); // Pantano
+        px(12.4, 2.6, 2.0, 9.8, '#64748B'); // Montaña
+        // Río azul y ruta roja punteada
+        px(4.8, 2.6, 0.7, 9.8, '#38BDF8');
+        px(3.2, 7, 1.8, 0.9, '#DC2626');
+        px(5.8, 7, 2.2, 0.9, '#DC2626');
+        px(8.4, 6.2, 2.0, 0.9, '#DC2626');
+        // Chinchetas
+        px(2.8, 6.6, 1.1, 1.6, '#EF4444');
+        px(7.4, 6.6, 1.1, 1.6, '#2563EB');
+        px(11.0, 5.8, 1.1, 1.6, '#F59E0B');
+        break;
+
+      case 'dining_table':
+        // Mesa familiar amplia (2×1)
+        px(1, 3, 14, 9, '#8B5A2B');
+        px(1, 3, 14, 1.5, '#C18B54');
+        px(2, 12, 1.6, 3, '#5C3A21');
+        px(12.4, 12, 1.6, 3, '#5C3A21');
+        // Camino de mesa y platos
+        px(2, 6, 12, 3, '#B91C1C');
+        px(3.5, 4.5, 2.2, 2.6, '#F8FAFC');
+        px(10.3, 4.5, 2.2, 2.6, '#F8FAFC');
+        px(7.2, 6.2, 1.6, 2.6, '#FDE047');
+        break;
+
+      case 'kitchen_counter':
+        // Mesón de cocina (2×1) con cafetera y tabla
+        px(0.5, 4, 15, 11, '#57534E');
+        px(0.5, 3, 15, 3.5, '#E7E5E4');
+        px(0.5, 6.5, 15, 1, '#A8A29E');
+        // Cafetera + vapor
+        px(2.5, 1.2, 2.5, 3, '#1E293B');
+        px(3.1, 0.2, 0.6, 1, 'rgba(241, 245, 249, 0.85)');
+        // Tabla de picar
+        px(7, 3.6, 4.5, 2.2, '#D97706');
+        // Tarros
+        px(12.5, 2, 1.5, 2.5, '#10B981');
+        px(14.1, 2.4, 1.1, 2.1, '#F59E0B');
+        break;
+
+      case 'locked_door':
+        // Puerta cerrada con candado dorado
+        px(2, 1, 12, 14, '#3E2723');
+        px(3.2, 2.2, 9.6, 12.2, '#5D4037');
+        px(4.5, 3.5, 7, 4, '#4E342E');
+        px(4.5, 8.5, 7, 4, '#4E342E');
+        px(10.2, 7.5, 1.8, 2.2, '#F59E0B');
+        px(10.6, 6.5, 1, 1, '#FEF08A');
         break;
     }
   }

@@ -25,6 +25,58 @@ export type SpriteId =
   | 'item_mushroom_packed'
   | 'prop_fountain';
 
+export type ExtraSpriteId =
+  | 'tile_grass_v1'
+  | 'tile_grass_v2'
+  | 'tile_path_v1'
+  | 'tile_water_v1'
+  | 'building_player_house'
+  | 'building_carlitos_house'
+  | 'building_police_station'
+  | 'building_post_office'
+  | 'building_cafe'
+  | 'building_apartments'
+  | 'building_workshop'
+  | 'building_shop_warm'
+  | 'building_shop_cool'
+  | 'building_restaurant_open';
+
+export type AnySpriteId = SpriteId | ExtraSpriteId;
+
+export const EXTRA_SPRITE_IDS: readonly ExtraSpriteId[] = [
+  'tile_grass_v1',
+  'tile_grass_v2',
+  'tile_path_v1',
+  'tile_water_v1',
+  'building_player_house',
+  'building_carlitos_house',
+  'building_police_station',
+  'building_post_office',
+  'building_cafe',
+  'building_apartments',
+  'building_workshop',
+  'building_shop_warm',
+  'building_shop_cool',
+  'building_restaurant_open',
+] as const;
+
+const EXTRA_FALLBACK: Record<ExtraSpriteId, SpriteId> = {
+  tile_grass_v1: 'tile_grass',
+  tile_grass_v2: 'tile_grass',
+  tile_path_v1: 'tile_path',
+  tile_water_v1: 'tile_water',
+  building_player_house: 'node_house',
+  building_carlitos_house: 'node_house',
+  building_police_station: 'node_post_market',
+  building_post_office: 'node_post_market',
+  building_cafe: 'node_house',
+  building_apartments: 'node_house',
+  building_workshop: 'node_dryer',
+  building_shop_warm: 'node_house',
+  building_shop_cool: 'node_packer',
+  building_restaurant_open: 'node_restaurant_wide',
+};
+
 export const SPRITE_IDS: readonly SpriteId[] = [
   'tile_grass',
   'tile_path',
@@ -56,9 +108,9 @@ export interface SpriteDrawOptions {
 }
 
 export class SpriteRegistry {
-  private readonly images = new Map<SpriteId, HTMLImageElement>();
-  private readonly loaded = new Set<SpriteId>();
-  private readonly failed = new Set<SpriteId>();
+  private readonly images = new Map<AnySpriteId, HTMLImageElement>();
+  private readonly loaded = new Set<AnySpriteId>();
+  private readonly failed = new Set<AnySpriteId>();
   private preloaded = false;
 
   preloadAll(): void {
@@ -66,7 +118,8 @@ export class SpriteRegistry {
     if (typeof Image === 'undefined') return;
 
     this.preloaded = true;
-    for (const id of SPRITE_IDS) {
+    const allIds: readonly AnySpriteId[] = [...SPRITE_IDS, ...EXTRA_SPRITE_IDS];
+    for (const id of allIds) {
       const img = new Image();
       img.onload = () => {
         this.loaded.add(id);
@@ -81,7 +134,7 @@ export class SpriteRegistry {
     }
   }
 
-  hasLoadedSprite(id: SpriteId): boolean {
+  hasLoadedSprite(id: AnySpriteId): boolean {
     if (this.failed.has(id)) return false;
     const img = this.images.get(id);
     if (!img) return false;
@@ -90,7 +143,7 @@ export class SpriteRegistry {
 
   drawSprite(
     ctx: CanvasRenderingContext2D,
-    id: SpriteId,
+    id: AnySpriteId,
     x: number,
     y: number,
     w: number,
@@ -115,7 +168,8 @@ export class SpriteRegistry {
       return;
     }
 
-    this.drawPlaceholder(ctx, id, x, y, w, h, opts);
+    const fallbackId: SpriteId = id in EXTRA_FALLBACK ? EXTRA_FALLBACK[id as ExtraSpriteId] : (id as SpriteId);
+    this.drawPlaceholder(ctx, fallbackId, x, y, w, h, opts);
   }
 
   drawPlaceholder(
