@@ -236,39 +236,39 @@ export const EDGE_SPECS: Record<EdgeKind, EdgeSpec> = {
     kind: 'trail',
     name: 'Sendero de mulas',
     capacity: 10,
-    costPerWeight: 10,
+    costPerWeight: 5,
     minCost: 10,
   },
   road: {
     kind: 'road',
     name: 'Carretera',
     capacity: 25,
-    costPerWeight: 16,
+    costPerWeight: 11,
     minCost: 20,
   },
   bridge: {
     kind: 'bridge',
     name: 'Puente',
     capacity: 15,
-    costPerWeight: 22,
+    costPerWeight: 16,
     minCost: 30,
   },
   drone: {
     kind: 'drone',
     name: 'Ruta aérea (dron)',
     capacity: 20,
-    costPerWeight: 28,
+    costPerWeight: 22,
     minCost: 45,
   },
 };
 
-export const INITIAL_BUDGET = 480;
+export const INITIAL_BUDGET = 560;
 export const REFUND_RATIO = 0.5;
 export const BASE_SALE_PRICE = 14;
 export const SHIPPING_COST_PER_WEIGHT = 0.45;
 export const MAX_SHIPPING_PENALTY = 12;
 export const MIN_MARGIN_PER_UNIT = 2;
-export const CYCLE_DURATION_SEC = 2.5;
+export const CYCLE_DURATION_SEC = 4.5;
 /** Un día de juego dura 10 minutos reales: 240 ciclos de 2.5 s. */
 export const CYCLES_PER_DAY = 240;
 /** El Día empieza a las 6:00; de noche (20:00–6:00) se puede dormir. */

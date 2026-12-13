@@ -309,6 +309,16 @@ function makeCanvas(w, h, draw) {
   return c;
 }
 
+function makeStrip(w, h, count, drawFrame) {
+  const sheet = new PixelCanvas(w * count, h);
+  for (let f = 0; f < count; f++) {
+    const frameCanvas = new PixelCanvas(w, h);
+    drawFrame(frameCanvas, f);
+    sheet.blit(frameCanvas, f * w, 0);
+  }
+  return sheet;
+}
+
 // =====================================================================
 // FASE 1: TILES 16x16 SEAMLESS CON VARIANTES
 // =====================================================================
@@ -956,99 +966,116 @@ function drawNodeRestaurant(c) {
 // FASE 3: PERSONAJES 16x16, ÍTEMS 16x16 Y FUENTE 48x48
 // =====================================================================
 
-function drawPlayerChar(c) {
+function drawPlayerChar(c, frame = 0) {
+  const f = ((frame % 4) + 4) % 4;
+  const bob = f === 1 || f === 3 ? -1 : 0;
+  const leftLegY = f === 1 ? 11 : 12;
+  const rightLegY = f === 3 ? 11 : 12;
+  const leftArmY = 8 + bob + (f === 3 ? -1 : 0);
+  const rightArmY = 8 + bob + (f === 1 ? -1 : 0);
+
   // Gorra roja con visera
-  c.rect(5, 2, 6, 2, PAL.crimsonLight);
-  c.rect(4, 3, 8, 1, PAL.crimsonDeep);
+  c.rect(5, 2 + bob, 6, 2, PAL.crimsonLight);
+  c.rect(4, 3 + bob, 8, 1, PAL.crimsonDeep);
   // Cabeza y ojos
-  c.rect(5, 4, 6, 4, PAL.skinPeach);
-  c.rect(5, 7, 6, 1, PAL.skinPeachShadow);
-  c.px(6, 5, PAL.inkCool);
-  c.px(9, 5, PAL.inkCool);
-  // Chaqueta teal + mochila/correa dorada
-  c.rect(4, 8, 8, 5, PAL.tealBase);
-  c.rect(7, 8, 2, 5, PAL.tealLight);
-  c.rect(5, 8, 1, 4, PAL.goldBase);
-  c.rect(3, 8, 1, 3, PAL.tealDeep);
-  c.rect(12, 8, 1, 3, PAL.tealDeep);
-  c.px(3, 11, PAL.skinPeach);
-  c.px(12, 11, PAL.skinPeach);
+  c.rect(5, 4 + bob, 6, 4, PAL.skinPeach);
+  c.rect(5, 7 + bob, 6, 1, PAL.skinPeachShadow);
+  c.px(6, 5 + bob, PAL.inkCool);
+  c.px(9, 5 + bob, PAL.inkCool);
+  // Chaqueta teal + correa dorada
+  c.rect(4, 8 + bob, 8, 4, PAL.tealBase);
+  c.rect(7, 8 + bob, 2, 4, PAL.tealLight);
+  c.rect(5, 8 + bob, 1, 4, PAL.goldBase);
+  // Brazos alternados
+  c.rect(3, leftArmY, 1, 3, PAL.tealDeep);
+  c.rect(12, rightArmY, 1, 3, PAL.tealDeep);
+  c.px(3, leftArmY + 3, PAL.skinPeach);
+  c.px(12, rightArmY + 3, PAL.skinPeach);
   // Pantalón y botas
-  c.rect(5, 13, 2, 2, PAL.navyDeep);
-  c.rect(9, 13, 2, 2, PAL.navyDeep);
-  c.rect(5, 15, 2, 1, PAL.woodDeep);
-  c.rect(9, 15, 2, 1, PAL.woodDeep);
+  c.rect(5, leftLegY, 2, 2, PAL.navyDeep);
+  c.rect(9, rightLegY, 2, 2, PAL.navyDeep);
+  c.rect(5, leftLegY + 2, 2, 1, PAL.woodDeep);
+  c.rect(9, rightLegY + 2, 2, 1, PAL.woodDeep);
   c.outline(PAL.inkWarm);
 }
 
-function drawCarlitosChar(c) {
+function drawCarlitosChar(c, frame = 0) {
+  const bob = frame % 2 === 1 ? -1 : 0;
   // Cuerno dorado y orejas de poni
-  c.rect(7, 1, 2, 1, PAL.goldLight);
-  c.rect(4, 1, 2, 2, PAL.purpleDeep);
-  c.rect(10, 1, 2, 2, PAL.purpleDeep);
+  c.rect(7, 1 + bob, 2, 1, PAL.goldLight);
+  c.rect(4, 1 + bob, 2, 2, PAL.purpleDeep);
+  c.rect(10, 1 + bob, 2, 2, PAL.purpleDeep);
   // Capucha morada + crin fucsia
-  c.rect(4, 2, 8, 2, PAL.purpleBase);
-  c.rect(9, 2, 2, 2, PAL.magenta);
-  c.rect(3, 3, 1, 5, PAL.purpleDeep);
-  c.rect(12, 3, 1, 5, PAL.purpleDeep);
+  c.rect(4, 2 + bob, 8, 2, PAL.purpleBase);
+  c.rect(9, 2 + bob, 2, 2, PAL.magenta);
+  c.rect(3, 3 + bob, 1, 5, PAL.purpleDeep);
+  c.rect(12, 3 + bob, 1, 5, PAL.purpleDeep);
   // Cabello negro y rasgos peruanos
-  c.rect(4, 3, 5, 1, PAL.inkCool);
-  c.rect(5, 4, 6, 4, PAL.skinCopper);
-  c.rect(5, 7, 6, 1, PAL.skinCopperShadow);
-  c.px(6, 5, PAL.inkCool);
-  c.px(9, 5, PAL.inkCool);
+  c.rect(4, 3 + bob, 5, 1, PAL.inkCool);
+  c.rect(5, 4 + bob, 6, 4, PAL.skinCopper);
+  c.rect(5, 7 + bob, 6, 1, PAL.skinCopperShadow);
+  c.px(6, 5 + bob, PAL.inkCool);
+  c.px(9, 5 + bob, PAL.inkCool);
   // Pijama morada My Little Pony
-  c.rect(4, 8, 8, 5, PAL.purpleBase);
-  c.rect(6, 9, 4, 4, PAL.purpleLight);
-  c.rect(7, 10, 2, 2, PAL.magenta);
-  c.rect(3, 8, 1, 3, PAL.purpleBase);
-  c.rect(12, 8, 1, 3, PAL.purpleBase);
-  c.px(3, 11, PAL.skinCopper);
-  c.px(12, 11, PAL.skinCopper);
-  c.rect(5, 13, 2, 2, PAL.purpleDeep);
-  c.rect(9, 13, 2, 2, PAL.purpleDeep);
+  c.rect(4, 8 + bob, 8, 4, PAL.purpleBase);
+  c.rect(6, 9 + bob, 4, 3, PAL.purpleLight);
+  c.rect(7, 10 + bob, 2, 2, PAL.magenta);
+  c.rect(3, 8 + bob, 1, 3, PAL.purpleBase);
+  c.rect(12, 8 + bob, 1, 3, PAL.purpleBase);
+  c.px(3, 11 + bob, PAL.skinCopper);
+  c.px(12, 11 + bob, PAL.skinCopper);
+  c.rect(5, 12, 2, 3, PAL.purpleDeep);
+  c.rect(9, 12, 2, 3, PAL.purpleDeep);
   c.outline(PAL.inkCool);
 }
 
-function drawPollitoChar(c) {
+function drawPollitoChar(c, frame = 0) {
+  const bob = frame % 2 === 1 ? -1 : 0;
   // Sombrero campesino
-  c.rect(5, 1, 6, 2, PAL.goldShadow);
-  c.rect(2, 3, 12, 1, PAL.goldBase);
-  c.rect(5, 2, 6, 1, PAL.woodBase);
+  c.rect(5, 1 + bob, 6, 2, PAL.goldShadow);
+  c.rect(2, 3 + bob, 12, 1, PAL.goldBase);
+  c.rect(5, 2 + bob, 6, 1, PAL.woodBase);
   // Rostro y cabello oscuro
-  c.rect(4, 4, 8, 2, PAL.inkWarm);
-  c.rect(5, 4, 6, 4, PAL.skinWarm);
-  c.rect(5, 7, 6, 1, PAL.skinWarmShadow);
-  c.px(6, 5, PAL.inkWarm);
-  c.px(9, 5, PAL.inkWarm);
+  c.rect(4, 4 + bob, 8, 2, PAL.inkWarm);
+  c.rect(5, 4 + bob, 6, 4, PAL.skinWarm);
+  c.rect(5, 7 + bob, 6, 1, PAL.skinWarmShadow);
+  c.px(6, 5 + bob, PAL.inkWarm);
+  c.px(9, 5 + bob, PAL.inkWarm);
   // Camisa crema y delantal verde
-  c.rect(4, 8, 8, 5, PAL.wallWarm);
-  c.rect(5, 8, 6, 5, PAL.leafBase);
-  c.rect(6, 10, 4, 2, PAL.leafShadow);
-  c.rect(3, 8, 1, 3, PAL.wallCream);
-  c.rect(12, 8, 1, 3, PAL.wallCream);
-  c.px(3, 11, PAL.skinWarm);
-  c.px(12, 11, PAL.skinWarm);
-  c.rect(5, 13, 2, 2, PAL.stoneDark);
-  c.rect(9, 13, 2, 2, PAL.stoneDark);
+  c.rect(4, 8 + bob, 8, 4, PAL.wallWarm);
+  c.rect(5, 8 + bob, 6, 4, PAL.leafBase);
+  c.rect(6, 10 + bob, 4, 2, PAL.leafShadow);
+  c.rect(3, 8 + bob, 1, 3, PAL.wallCream);
+  c.rect(12, 8 + bob, 1, 3, PAL.wallCream);
+  c.px(3, 11 + bob, PAL.skinWarm);
+  c.px(12, 11 + bob, PAL.skinWarm);
+  c.rect(5, 12, 2, 2, PAL.stoneDark);
+  c.rect(9, 12, 2, 2, PAL.stoneDark);
+  c.rect(5, 14, 2, 1, PAL.woodDeep);
+  c.rect(9, 14, 2, 1, PAL.woodDeep);
   c.outline(PAL.inkWarm);
 }
 
-function drawPoliceNpc(c) {
-  c.rect(5, 1, 6, 2, PAL.navyBase);
-  c.rect(4, 3, 8, 1, PAL.navyDeep);
-  c.rect(7, 2, 2, 1, PAL.goldLight);
-  c.rect(5, 4, 6, 4, PAL.skinPeach);
-  c.px(6, 5, PAL.inkCool);
-  c.px(9, 5, PAL.inkCool);
-  c.rect(4, 8, 8, 5, PAL.navyBase);
-  c.rect(5, 9, 2, 2, PAL.goldLight);
-  c.rect(4, 12, 8, 1, PAL.inkCool);
-  c.rect(7, 12, 2, 1, PAL.stoneLight);
-  c.rect(3, 8, 1, 4, PAL.navyDeep);
-  c.rect(12, 8, 1, 4, PAL.navyDeep);
-  c.rect(5, 13, 2, 2, PAL.navyDeep);
-  c.rect(9, 13, 2, 2, PAL.navyDeep);
+function drawPoliceNpc(c, frame = 0) {
+  const f = ((frame % 4) + 4) % 4;
+  const bob = f === 1 || f === 3 ? -1 : 0;
+  const leftLegY = f === 1 ? 11 : 12;
+  const rightLegY = f === 3 ? 11 : 12;
+
+  c.rect(5, 1 + bob, 6, 2, PAL.navyBase);
+  c.rect(4, 3 + bob, 8, 1, PAL.navyDeep);
+  c.rect(7, 2 + bob, 2, 1, PAL.goldLight);
+  c.rect(5, 4 + bob, 6, 4, PAL.skinPeach);
+  c.px(6, 5 + bob, PAL.inkCool);
+  c.px(9, 5 + bob, PAL.inkCool);
+  c.rect(4, 8 + bob, 8, 4, PAL.navyBase);
+  c.rect(5, 9 + bob, 2, 2, PAL.goldLight);
+  c.rect(4, 11 + bob, 8, 1, PAL.inkCool);
+  c.rect(7, 11 + bob, 2, 1, PAL.stoneLight);
+  c.rect(3, 8 + bob + (f === 3 ? -1 : 0), 1, 3, PAL.navyDeep);
+  c.rect(12, 8 + bob + (f === 1 ? -1 : 0), 1, 3, PAL.navyDeep);
+  c.rect(5, leftLegY, 2, 3, PAL.navyDeep);
+  c.rect(9, rightLegY, 2, 3, PAL.navyDeep);
   c.outline(PAL.inkCool);
 }
 
@@ -1075,7 +1102,8 @@ function drawPackedMushroom(c) {
   c.outline(PAL.inkWarm);
 }
 
-function drawFountainProp(c) {
+function drawFountainProp(c, frame = 0) {
+  const f = frame % 2;
   // 48x48 fuente de piedra andina octogonal/redonda
   c.ellipse(24, 26, 21, 19, PAL.inkCool);
   c.ellipse(24, 24, 20, 18, PAL.stoneMid);
@@ -1084,21 +1112,21 @@ function drawFountainProp(c) {
   c.ellipse(24, 24, 16, 14, PAL.waterDeep);
   c.ellipse(24, 24, 14, 12, PAL.waterBase);
   c.ellipse(23, 23, 10, 8, PAL.waterLight);
-  // Ondas
-  c.rect(14, 20, 6, 1, PAL.waterFoam);
-  c.rect(28, 28, 6, 1, PAL.waterFoam);
-  c.rect(16, 30, 4, 1, PAL.waterFoam);
+  // Ondas animadas
+  c.rect(f === 0 ? 13 : 15, 20, 6, 1, PAL.waterFoam);
+  c.rect(f === 0 ? 28 : 26, 28, 6, 1, PAL.waterFoam);
+  c.rect(16, f === 0 ? 30 : 31, 4, 1, PAL.waterFoam);
   // Pedestal central y plato superior
   c.ellipse(24, 26, 6, 5, PAL.stoneDark);
   c.ellipse(24, 22, 7, 6, PAL.stoneLight);
   c.ellipse(24, 21, 5, 4, PAL.waterLight);
-  // Chorro de agua central
-  c.rect(22, 12, 4, 10, PAL.waterFoam);
-  c.rect(23, 10, 2, 4, '#FFFFFF');
-  c.px(20, 13, PAL.waterFoam);
-  c.px(27, 13, PAL.waterFoam);
-  c.px(19, 15, '#FFFFFF');
-  c.px(28, 15, '#FFFFFF');
+  // Chorro de agua central animado
+  c.rect(22, f === 0 ? 12 : 11, 4, 10, PAL.waterFoam);
+  c.rect(23, f === 0 ? 10 : 9, 2, 4, '#FFFFFF');
+  c.px(f === 0 ? 20 : 19, 13, PAL.waterFoam);
+  c.px(f === 0 ? 27 : 28, 13, PAL.waterFoam);
+  c.px(f === 0 ? 19 : 18, 15, '#FFFFFF');
+  c.px(f === 0 ? 28 : 29, 15, '#FFFFFF');
 }
 
 // =====================================================================
@@ -1119,14 +1147,14 @@ const sprites = {
   tile_water_v1: makeCanvas(16, 16, (c) => drawWaterTile(c, 1)),
   tile_mountain: makeCanvas(16, 16, drawMountainTile),
 
-  // Personajes e ítems 16x16 + Fuente 48x48
-  char_player: makeCanvas(16, 16, drawPlayerChar),
-  char_carlitos: makeCanvas(16, 16, drawCarlitosChar),
-  char_pollito: makeCanvas(16, 16, drawPollitoChar),
-  npc_police: makeCanvas(16, 16, drawPoliceNpc),
+  // Personajes (sprite sheets horizontales), ítems 16x16 y Fuente 96x48 (2 frames)
+  char_player: makeStrip(16, 16, 4, drawPlayerChar),
+  char_carlitos: makeStrip(16, 16, 2, drawCarlitosChar),
+  char_pollito: makeStrip(16, 16, 2, drawPollitoChar),
+  npc_police: makeStrip(16, 16, 4, drawPoliceNpc),
   item_mushroom_raw: makeCanvas(16, 16, drawRawMushroom),
   item_mushroom_packed: makeCanvas(16, 16, drawPackedMushroom),
-  prop_fountain: makeCanvas(48, 48, drawFountainProp),
+  prop_fountain: makeStrip(48, 48, 2, drawFountainProp),
 
   // Nodos mapa de red 32x32
   node_house: makeCanvas(32, 32, drawNodeHouse),
@@ -1217,5 +1245,15 @@ for (const [id, x, y, sc] of placements) {
   bSheet.blit(sprites[id], x, y, sc);
 }
 bSheet.save(join(SCRATCH_DIR, 'contact_buildings.png'));
+
+// Hoja de contacto 3: Tiras de animación (walk cycles y fuente)
+const animSheet = new PixelCanvas(320, 320);
+animSheet.rect(0, 0, animSheet.w, animSheet.h, '#6A9758');
+animSheet.blit(sprites.char_player, 16, 16, 4);
+animSheet.blit(sprites.npc_police, 16, 92, 4);
+animSheet.blit(sprites.char_carlitos, 16, 168, 4);
+animSheet.blit(sprites.char_pollito, 160, 168, 4);
+animSheet.blit(sprites.prop_fountain, 16, 240, 1);
+animSheet.save(join(SCRATCH_DIR, 'contact_anims.png'));
 
 console.log(`Generated ${Object.keys(sprites).length} sprites in ${OUT_DIR}`);

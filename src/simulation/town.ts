@@ -445,7 +445,7 @@ export function moveTownPlayer(
     return { exitedToMap: false };
   }
 
-  const speedTilesPerSec = 5.2;
+  const speedTilesPerSec = 4.2;
   const nx = dx / mag;
   const ny = dy / mag;
   const stepX = nx * speedTilesPerSec * dtSeconds;

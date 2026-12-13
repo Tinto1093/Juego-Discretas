@@ -149,13 +149,21 @@ export class InteriorRenderer {
     const ts = INTERIOR_TILE_SIZE;
     const rawRoomW = dims.cols * ts;
     const rawRoomH = dims.rows * ts;
-    const availW = Math.max(320, viewW - 48);
-    const availH = Math.max(240, viewH - 136);
-    const fitScale = Math.min(1.18, availW / rawRoomW, availH / rawRoomH);
+    const reserveLeftPanel = viewW >= 1120 ? 418 : 24;
+    const availW = Math.max(320, viewW - reserveLeftPanel - 24);
+    const availH = Math.max(220, viewH - (viewW >= 1120 ? 136 : 196));
+    const maxScale = interior.kind === 'player_house' ? 1.0 : 1.16;
+    const fitScale = Math.min(maxScale, availW / rawRoomW, availH / rawRoomH);
     const roomW = rawRoomW * fitScale;
     const roomH = rawRoomH * fitScale;
-    const offsetX = Math.round((viewW - roomW) / 2);
-    const offsetY = Math.max(92, Math.round((viewH - roomH) / 2) + 16);
+    const offsetX =
+      viewW >= 1120
+        ? Math.round(reserveLeftPanel + Math.max(0, (availW - roomW) / 2))
+        : Math.round((viewW - roomW) / 2);
+    const offsetY = Math.max(
+      viewW >= 1120 ? 92 : 186,
+      Math.round((viewH - roomH) / 2) + 16,
+    );
 
     const room = getInteriorRoomDef(interior.kind, state);
     const nearbyStation = getNearbyInteriorStation(state);
@@ -339,7 +347,7 @@ export class InteriorRenderer {
           ctx.ellipse(sx + sw / 2, sy + sh - 10, 20, 9, 0, 0, Math.PI * 2);
           ctx.stroke();
         }
-        sprites.drawSprite(ctx, station.spriteId, sx + 8, sy + 6, sw - 16, sh - 16, {
+        sprites.drawSprite(ctx, station.spriteId, sx + (sw - 48) / 2, sy + (sh - 48) / 2 - 4, 48, 48, {
           frame: Math.floor(elapsedSec * 2) % 2,
         });
       } else {
@@ -361,21 +369,21 @@ export class InteriorRenderer {
       ctx.restore();
     }
 
-    // 3. Player
+    // 3. Player (múltiplo entero 48 = 3x de 16x16)
     const px = interior.playerX * ts;
     const py = interior.playerY * ts;
-    const playerSize = ts - 10;
+    const playerSize = 48;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
     ctx.beginPath();
-    ctx.ellipse(px, py + playerSize * 0.3, playerSize * 0.28, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 14, 13, 6, 0, 0, Math.PI * 2);
     ctx.fill();
 
     sprites.drawSprite(
       ctx,
       'char_player',
       px - playerSize / 2,
-      py - playerSize * 0.6,
+      py - playerSize * 0.62,
       playerSize,
       playerSize,
       {

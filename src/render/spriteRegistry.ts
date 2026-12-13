@@ -107,6 +107,14 @@ export interface SpriteDrawOptions {
   alpha?: number;
 }
 
+const SPRITE_FRAME_COUNT: Partial<Record<AnySpriteId, number>> = {
+  char_player: 4,
+  npc_police: 4,
+  char_carlitos: 2,
+  char_pollito: 2,
+  prop_fountain: 2,
+};
+
 export class SpriteRegistry {
   private readonly images = new Map<AnySpriteId, HTMLImageElement>();
   private readonly loaded = new Set<AnySpriteId>();
@@ -152,17 +160,48 @@ export class SpriteRegistry {
   ): void {
     if (this.hasLoadedSprite(id)) {
       const img = this.images.get(id)!;
+      const expectedFrames = SPRITE_FRAME_COUNT[id] ?? 1;
+      const natW = img.naturalWidth || w;
+      const natH = img.naturalHeight || h;
+      const frameCount =
+        expectedFrames > 1 && natW >= expectedFrames * natH ? expectedFrames : 1;
+      const frameW = natW / frameCount;
+      const frameH = natH;
+      const rawFrame = Math.floor(opts?.frame ?? 0);
+      const frameIdx = ((rawFrame % frameCount) + frameCount) % frameCount;
+      const sx = frameIdx * frameW;
+
+      let dx = Math.round(x);
+      let dy = Math.round(y);
+      let dw = Math.round(w);
+      let dh = Math.round(h);
+
+      // Nunca estirar sprites no-tile; ajustar a múltiplo entero cuando quepa >= 1x
+      if (!id.startsWith('tile_') && frameW > 0 && frameH > 0) {
+        const rawScale = Math.min(w / frameW, h / frameH);
+        const scale = rawScale >= 1 ? Math.floor(rawScale) : rawScale;
+        dw = Math.max(1, Math.round(frameW * scale));
+        dh = Math.max(1, Math.round(frameH * scale));
+        dx = Math.round(x + (w - dw) * 0.5);
+        const bottomAligned =
+          id.startsWith('char_') ||
+          id.startsWith('npc_') ||
+          id.startsWith('building_') ||
+          id === 'node_restaurant_wide';
+        dy = bottomAligned ? Math.round(y + (h - dh)) : Math.round(y + (h - dh) * 0.5);
+      }
+
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       if (opts?.alpha !== undefined) {
         ctx.globalAlpha = opts.alpha;
       }
       if (opts?.flipX) {
-        ctx.translate(x + w, y);
+        ctx.translate(dx + dw, dy);
         ctx.scale(-1, 1);
-        ctx.drawImage(img, 0, 0, w, h);
+        ctx.drawImage(img, sx, 0, frameW, frameH, 0, 0, dw, dh);
       } else {
-        ctx.drawImage(img, x, y, w, h);
+        ctx.drawImage(img, sx, 0, frameW, frameH, dx, dy, dw, dh);
       }
       ctx.restore();
       return;

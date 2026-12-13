@@ -187,7 +187,7 @@ export class TownRenderer {
 
         // Revisión policial del camión (desde que salió la noticia)
         if (state.news.some((n) => n.id === 'truck_inspection')) {
-          sprites.drawSprite(ctx, 'npc_police', truck.x - 30, truckY - 4, 30, 30);
+          sprites.drawSprite(ctx, 'npc_police', truck.x - 32, truckY - 6, 32, 32);
           ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, monospace';
           ctx.textAlign = 'center';
           ctx.fillStyle = '#FEF08A';
@@ -307,6 +307,24 @@ export class TownRenderer {
     }
 
     ctx.restore();
+
+    // 6. Indicador discreto en pantalla hacia Carlitos si está fuera de vista en el Paso 1/7
+    if (state.tutorialStep === 'talk_carlitos') {
+      const carlitos = TOWN_NPCS.find((n) => n.id === 'carlitos');
+      if (carlitos) {
+        const screenX = Math.round(this.camX) + (carlitos.col + 0.5) * ts;
+        const screenY = Math.round(this.camY) + (carlitos.row + 0.5) * ts;
+        const margin = 44;
+        if (
+          screenX < margin ||
+          screenX > viewW - margin ||
+          screenY < 96 ||
+          screenY > viewH - margin
+        ) {
+          this.drawOffscreenTargetHint(ctx, viewW, viewH, screenX, screenY, 'Carlitos');
+        }
+      }
+    }
   }
 
   private drawPlayer(
@@ -317,16 +335,16 @@ export class TownRenderer {
     state: GameState,
     sprites: SpriteRegistry,
   ): void {
-    const playerSize = ts - 6;
+    const playerSize = ts;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    ctx.fillRect(px - playerSize * 0.28, py + playerSize * 0.28, playerSize * 0.56, 5);
+    ctx.fillRect(px - 12, py + 12, 24, 5);
 
     sprites.drawSprite(
       ctx,
       'char_player',
       px - playerSize / 2,
-      py - playerSize * 0.62,
+      py - playerSize * 0.65,
       playerSize,
       playerSize,
       {
@@ -349,7 +367,9 @@ export class TownRenderer {
     else if (officer.facing === 'up') baseAngle = -Math.PI / 2;
 
     const halfAngle = Math.PI / 5;
-    const radius = Math.max(1.5, officer.visionRange) * ts;
+    const radiusPx = Math.max(1.5, officer.visionRange) * ts;
+    const raySteps = 22;
+    const tileStep = 0.2;
 
     let fillColor = 'rgba(100, 116, 139, 0.14)';
     let strokeColor = 'rgba(148, 163, 184, 0.30)';
@@ -361,16 +381,84 @@ export class TownRenderer {
       strokeColor = 'rgba(245, 158, 11, 0.44)';
     }
 
+    const blocksVision = (col: number, row: number): boolean => {
+      if (col < 0 || row < 0 || col >= TOWN_COLS || row >= TOWN_ROWS) return true;
+      const tile = TOWN_MAP[row][col];
+      return tile === 'building' || tile === 'fountain' || tile === 'tree';
+    };
+
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(ox, oy);
-    ctx.arc(ox, oy, radius, baseAngle - halfAngle, baseAngle + halfAngle);
+
+    for (let i = 0; i <= raySteps; i++) {
+      const angle = baseAngle - halfAngle + (2 * halfAngle * i) / raySteps;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      let hitDistPx = radiusPx;
+
+      for (let d = tileStep * ts; d <= radiusPx; d += tileStep * ts) {
+        const col = Math.floor((ox + cos * d) / ts);
+        const row = Math.floor((oy + sin * d) / ts);
+        if (blocksVision(col, row)) {
+          hitDistPx = Math.max(0, d - tileStep * 0.5 * ts);
+          break;
+        }
+      }
+      ctx.lineTo(ox + cos * hitDistPx, oy + sin * hitDistPx);
+    }
+
     ctx.closePath();
     ctx.fillStyle = fillColor;
     ctx.fill();
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = 1;
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawOffscreenTargetHint(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    targetScreenX: number,
+    targetScreenY: number,
+    label: string,
+  ): void {
+    const cx = viewW / 2;
+    const cy = viewH / 2;
+    const angle = Math.atan2(targetScreenY - cy, targetScreenX - cx);
+    const padX = 86;
+    const topPad = 148;
+    const bottomPad = 48;
+
+    const px = Math.max(padX, Math.min(viewW - padX, targetScreenX));
+    const py = Math.max(topPad, Math.min(viewH - bottomPad, targetScreenY));
+    const arrow =
+      Math.abs(Math.cos(angle)) >= Math.abs(Math.sin(angle))
+        ? Math.cos(angle) > 0
+          ? '→'
+          : '←'
+        : Math.sin(angle) > 0
+          ? '↓'
+          : '↑';
+    const text = `${arrow} ${label}`;
+
+    ctx.save();
+    ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+    const w = Math.ceil(ctx.measureText(text).width) + 18;
+    const h = 26;
+    const x = Math.round(px - w / 2);
+    const y = Math.round(py - h / 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = '#FDE047';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
     ctx.restore();
   }
 
@@ -383,18 +471,17 @@ export class TownRenderer {
   ): void {
     const ox = officer.x * ts;
     const oy = officer.y * ts;
-    const size = ts - 6;
+    const size = ts;
     const isWaiting = officer.waitTimer > 0;
-    const bobOffset = isWaiting ? 0 : -Math.abs(Math.sin(officer.walkPhase * Math.PI * 0.5)) * 2.5;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    ctx.fillRect(ox - size * 0.28, oy + size * 0.28, size * 0.56, 5);
+    ctx.fillRect(ox - 12, oy + 12, 24, 5);
 
     sprites.drawSprite(
       ctx,
       'npc_police',
       ox - size / 2,
-      oy - size * 0.62 + bobOffset,
+      oy - size * 0.65,
       size,
       size,
       {
@@ -407,7 +494,7 @@ export class TownRenderer {
     this.drawNameplate(
       ctx,
       ox,
-      Math.round(oy + size * 0.42),
+      Math.round(oy + 18),
       officer.name,
       officer.alertState === 'alert'
         ? '#EF4444'
@@ -420,7 +507,7 @@ export class TownRenderer {
       const isAlert = officer.alertState === 'alert';
       const badgePulse = Math.sin(elapsedSec * (isAlert ? 9 : 5)) * 1.5;
       const bx = Math.round(ox);
-      const by = Math.round(oy - size * 0.72 + bobOffset + badgePulse);
+      const by = Math.round(oy - size * 0.72 + badgePulse);
       const bw = 14;
       const bh = 15;
       ctx.save();
@@ -457,7 +544,7 @@ export class TownRenderer {
     if (npc.shirtColor || npc.hairColor) {
       this.drawAmbientNpcSprite(ctx, nx + 4, ny + 2, ts - 8, npc, bobFrame);
     } else {
-      sprites.drawSprite(ctx, npc.spriteId, nx + 4, ny + 2, ts - 8, ts - 8, {
+      sprites.drawSprite(ctx, npc.spriteId, nx, ny - 2, ts, ts, {
         frame: bobFrame,
       });
     }
