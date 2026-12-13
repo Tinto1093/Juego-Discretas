@@ -11,6 +11,7 @@
 - **`vitest`** (`.agents/skills/vitest/SKILL.md`): consultar al redactar o refactorizar pruebas en `tests/`.
 - **`vite`** (`.agents/skills/vite/SKILL.md`): consultar para configuración de build (`vite.config.ts`), assets estáticos en `public/` o empaquetado.
 - **`game-engine`** (`.agents/skills/game-engine/SKILL.md`): consultar para patrones de bucle 2D (`requestAnimationFrame`), colisiones, tilemaps y render Canvas 2D (ignorando recomendaciones de frameworks externos como Phaser/Three.js, ya que el proyecto usa Canvas 2D puro).
+- **`pixelfx`** (`.agents/skills/pixelfx/SKILL.md`): consultar para arte y efectos/partículas pixel art con el ciclo *borrador → renderizar → inspeccionar → refinar* (exportando PNGs/hojas o portando lógica pura sin añadir dependencias en runtime). **Guardrail:** omitir la sección 5 (no instalar `@patchgg/cli` ni publicar en `patch.gg`; el despliegue oficial sigue siendo GitHub Pages).
 
 ## 3. Regla de Seguridad para Nuevas Skills
 - Antes de agregar cualquier skill nueva adicional a `.agents/skills/`, auditarla obligatoriamente con `.agents/skills/skill-inspector/SKILL.md` y reportar su veredicto (`APPROVE` / `CAUTION` / `REJECT`).
