@@ -1119,15 +1119,17 @@ function frame(now: number): void {
       networkRenderer.render(ctx, canvas, camera, state, hover, elapsedSec, sprites, selectedEdgeId);
     }
 
-    // Velo nocturno (dentro de los interiores la luz está prendida: la mitad).
-    const hour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
-    const darkness = getNightDarkness(hour) * (state.viewMode === 'interior' ? 0.5 : 1);
-    if (darkness > 0) {
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = `rgba(8, 12, 40, ${darkness})`;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.restore();
+    // Velo nocturno (en interiores a la mitad; el mapa de red mantiene iluminación estable).
+    if (state.viewMode !== 'network') {
+      const hour = getHourOfDay(state.cycleCount, state.cycleProgress / state.cycleDuration);
+      const darkness = getNightDarkness(hour) * (state.viewMode === 'interior' ? 0.5 : 1);
+      if (darkness > 0) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = `rgba(8, 12, 40, ${darkness})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
     }
   } finally {
     requestAnimationFrame(frame);
